@@ -110,15 +110,12 @@ public sealed class FakeRecapGenerator : IRecapGenerator
 public sealed class FakeClaudeCli : IClaudeCli
 {
     public ClaudeCliRequest? LastRequest { get; private set; }
-    public List<string> FilesSeen { get; } = [];
     public Func<ClaudeCliRequest, ClaudeCliResult> Result { get; set; } =
         _ => new ClaudeCliResult("session-1", "claude-opus-5-5", """{"results": []}""", null, TimeSpan.FromSeconds(1));
 
     public Task<ClaudeCliResult> RunAsync(ClaudeCliRequest request, CancellationToken ct = default)
     {
         LastRequest = request;
-        FilesSeen.AddRange(Directory.EnumerateFiles(request.WorkingDirectory, "*", SearchOption.AllDirectories)
-            .Select(f => "/" + Path.GetRelativePath(request.WorkingDirectory, f).Replace('\\', '/')).Order(StringComparer.Ordinal));
         return Task.FromResult(Result(request));
     }
 }

@@ -19,11 +19,12 @@ public sealed class ClaudeCliTests : IDisposable
 
     private static bool Skip => OperatingSystem.IsWindows();
 
-    private string AgentsPath()
+    /// <summary>The Claude workspace of the tests: the test folder, with .claude/agents/bookmark-recap.md.</summary>
+    private string Workspace()
     {
-        var dir = Directory.CreateDirectory(Path.Combine(_dir.FullName, "agents-src")).FullName;
-        File.WriteAllText(Path.Combine(dir, "bookmark-recap.md"), "---\nname: bookmark-recap\ndescription: test\ntools: []\n---\nTest.\n");
-        return dir;
+        var agents = Directory.CreateDirectory(Path.Combine(_dir.FullName, ".claude", "agents")).FullName;
+        File.WriteAllText(Path.Combine(agents, "bookmark-recap.md"), "---\nname: bookmark-recap\ndescription: test\ntools: []\n---\nTest.\n");
+        return _dir.FullName;
     }
 
     private ClaudeCli NewCli(string script, string? cliHome = null)
@@ -31,14 +32,13 @@ public sealed class ClaudeCliTests : IDisposable
         var path = Path.Combine(_dir.FullName, "claude");
         File.WriteAllText(path, "#!/usr/bin/env bash\n" + script);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = path, CliHome = cliHome, OAuthToken = Token, AgentsPath = AgentsPath() }), NullLogger<ClaudeCli>.Instance);
+        return new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = path, CliHome = cliHome, OAuthToken = Token, WorkspacePath = Workspace() }), NullLogger<ClaudeCli>.Instance);
     }
 
     private ClaudeCliRequest Request(IReadOnlyList<string>? tools = null, int timeoutSeconds = 30) => new()
     {
         Agent = "bookmark-recap",
         Prompt = "Make the recap.\nLine 2 with 'quotes' and \"double quotes\".",
-        WorkingDirectory = _dir.FullName,
         ExpectedTools = tools ?? [],
         ExtraArguments = ["--effort", "low", "--json-schema", """{"type": "object"}"""],
         Timeout = TimeSpan.FromSeconds(timeoutSeconds),
@@ -46,7 +46,7 @@ public sealed class ClaudeCliTests : IDisposable
 
     private const string RecordScript = """
         printf '%s\n' "$@" > args.txt
-        ls .claude/agents > agents.txt
+        pwd > pwd.txt
         cat > stdin.txt
         env > env.txt
 
@@ -73,8 +73,8 @@ public sealed class ClaudeCliTests : IDisposable
 
             Assert.Equal(ClaudeCli.BuildArguments(request), File.ReadAllLines(Path.Combine(_dir.FullName, "args.txt")));
             Assert.Equal(request.Prompt, File.ReadAllText(Path.Combine(_dir.FullName, "stdin.txt")));
-            Assert.Equal(["bookmark-recap.md"], File.ReadAllLines(Path.Combine(_dir.FullName, "agents.txt")));   // Copied for the run.
-            Assert.False(Directory.Exists(Path.Combine(_dir.FullName, ".claude", "agents")));                    // Removed after the run.
+            Assert.Equal(_dir.FullName, File.ReadAllText(Path.Combine(_dir.FullName, "pwd.txt")).Trim());       // Runs in the workspace.
+            Assert.True(File.Exists(Path.Combine(_dir.FullName, ".claude", "agents", "bookmark-recap.md")));     // Nothing copied or removed.
             var env = File.ReadAllLines(Path.Combine(_dir.FullName, "env.txt"));
             Assert.Contains($"CLAUDE_CODE_OAUTH_TOKEN={Token}", env);
             Assert.Contains($"HOME={home}", env);
@@ -217,7 +217,7 @@ public sealed class ClaudeCliTests : IDisposable
     [Fact]
     public async Task Missing_executable_gives_a_clear_error()
     {
-        var cli = new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = Path.Combine(_dir.FullName, "no-such-claude"), AgentsPath = AgentsPath() }), NullLogger<ClaudeCli>.Instance);
+        var cli = new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = Path.Combine(_dir.FullName, "no-such-claude"), WorkspacePath = Workspace() }), NullLogger<ClaudeCli>.Instance);
 
         var ex = await Assert.ThrowsAsync<ClaudeCliException>(() => cli.RunAsync(Request()));
 
@@ -225,14 +225,14 @@ public sealed class ClaudeCliTests : IDisposable
     }
 
     [Fact]
-    public async Task Missing_agents_folder_is_reported_before_the_cli_starts()
+    public async Task Workspace_without_agents_is_reported_before_the_cli_starts()
     {
-        var cli = new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = "claude", AgentsPath = Path.Combine(_dir.FullName, "nothing-here") }), NullLogger<ClaudeCli>.Instance);
+        var cli = new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = "claude", WorkspacePath = _dir.FullName }), NullLogger<ClaudeCli>.Instance);
 
         var ex = await Assert.ThrowsAsync<ClaudeCliException>(() => cli.RunAsync(Request()));
 
         Assert.Equal(ClaudeCliErrorKind.AgentNotFound, ex.Kind);
-        Assert.Contains("Claude:AgentsPath", ex.Message);
+        Assert.Contains("Claude:WorkspacePath", ex.Message);
     }
 
     [Fact]

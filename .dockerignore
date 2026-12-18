@@ -7,4 +7,5 @@ src/BookmarksManager.Api/wwwroot
 .data-dev
 tests
 *.md
-!.claude/agents/*.md
+!.claude/**
+.claude/settings.local.json

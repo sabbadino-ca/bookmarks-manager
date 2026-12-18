@@ -38,8 +38,6 @@ public sealed class ClaudeAgentClientTests : IDisposable
         var request = cli.LastRequest!;
         Assert.Equal("bookmark-recap", request.Agent);
         Assert.Equal(["StructuredOutput"], request.ExpectedTools);
-        Assert.Empty(cli.FilesSeen);                                   // Empty working directory.
-        Assert.False(Directory.Exists(request.WorkingDirectory));      // Deleted after the run.
         Assert.Contains("--json-schema", request.ExtraArguments);
         Assert.Contains("The main text of the page.", request.Prompt);
         Assert.Equal("A page.", recap.Summary);
@@ -63,46 +61,81 @@ public sealed class ClaudeAgentClientTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_runs_on_a_copy_of_the_user_folder_with_read_only_tools_and_deny_rules()
+    public async Task Search_runs_in_the_workspace_on_the_user_folder_and_denies_the_other_users()
     {
-        var store = new LocalFolderStoreClient(_root.FullName);
+        // Workspace: .claude/ and data/ side by side.
+        var workspace = _root.FullName;
+        var store = new LocalFolderStoreClient(Path.Combine(workspace, "data"));
         var storeId = await store.CreateStoreAsync("x", "y");
-        await store.CreateAsync(storeId, "/README.md", "readme");
         await store.CreateAsync(storeId, "/bookmarks/b1.json", "{}");
         var other = await store.CreateStoreAsync("other", "y");
-        await store.CreateAsync(other, "/bookmarks/secret.json", "{}");
         var cli = new FakeClaudeCli();
-        var client = new ClaudeCliSearchAgentClient(cli, store, Options.Create(new ClaudeOptions { LogSearchSteps = true }), NullLogger<ClaudeCliSearchAgentClient>.Instance);
+        var client = new ClaudeCliSearchAgentClient(cli, store, Options.Create(new ClaudeOptions { WorkspacePath = workspace, LogSearchSteps = true }), NullLogger<ClaudeCliSearchAgentClient>.Instance);
 
         var answer = await client.RunAsync(storeId, "find x", CancellationToken.None);
 
         var request = cli.LastRequest!;
-        Assert.Equal(["/README.md", "/bookmarks/b1.json"], cli.FilesSeen);   // Only this user's files.
-        Assert.False(request.WorkingDirectory.StartsWith(store.RootPath, StringComparison.Ordinal));
-        Assert.False(Directory.Exists(request.WorkingDirectory));            // Copy deleted after the run.
+        Assert.Equal($"Collection folder: data/{storeId}/\n\nfind x", request.Prompt);
         Assert.Equal(["Read", "Grep", "Glob", "StructuredOutput"], request.ExpectedTools);
         Assert.True(request.LogEvents);
+        Assert.True(File.Exists(Path.Combine(store.StoreDirectory(storeId), "bookmarks", "b1.json")));   // Read in place: no copy, nothing removed.
         var settings = request.ExtraArguments[request.ExtraArguments.ToList().IndexOf("--settings") + 1];
         if (!OperatingSystem.IsWindows())
         {
-            Assert.Contains($"Read(/{store.RootPath}/**)", settings);
-            Assert.Contains($"Read(/{request.WorkingDirectory}/.claude/**)", settings);
+            Assert.Contains($"Read(/{store.StoreDirectory(other)}/**)", settings);     // The other user.
+            Assert.DoesNotContain($"Read(/{store.StoreDirectory(storeId)}/**)", settings);
+            Assert.Contains($"Read(/{workspace}/.claude/**)", settings);
         }
-        Assert.Equal("find x", request.Prompt);
         Assert.Equal("""{"results": []}""", answer.Text);
         Assert.Equal("session-1", answer.SessionId);
     }
 
     [Fact]
-    public void Deny_settings_block_data_root_proc_and_app()
+    public async Task Search_refuses_a_data_folder_outside_the_workspace()
     {
-        var json = ClaudeCliSearchAgentClient.DenySettings("/home/data/", "/tmp/bm-search-1");
+        var store = new LocalFolderStoreClient(Path.Combine(_root.FullName, "data"));
+        var storeId = await store.CreateStoreAsync("x", "y");
+        var workspace = Directory.CreateDirectory(Path.Combine(_root.FullName, "elsewhere")).FullName;
+        var client = new ClaudeCliSearchAgentClient(new FakeClaudeCli(), store, Options.Create(new ClaudeOptions { WorkspacePath = workspace }), NullLogger<ClaudeCliSearchAgentClient>.Instance);
+
+        var ex = await Assert.ThrowsAsync<SearchFailedException>(() => client.RunAsync(storeId, "x", CancellationToken.None));
+
+        Assert.Contains("not inside the Claude workspace", ex.Message);
+    }
+
+    [Fact]
+    public void Deny_settings_block_other_users_claude_folder_proc_and_app()
+    {
+        var data = Directory.CreateDirectory(Path.Combine(_root.FullName, "data")).FullName;
+        var mine = Directory.CreateDirectory(Path.Combine(data, "mine")).FullName;
+        var theirs = Directory.CreateDirectory(Path.Combine(data, "theirs")).FullName;
+
+        var json = ClaudeCliSearchAgentClient.DenySettings(data, mine, _root.FullName);
 
         var deny = JsonDocument.Parse(json).RootElement.GetProperty("permissions").GetProperty("deny").EnumerateArray().Select(e => e.GetString()).ToList();
-        Assert.Contains("Read(//home/data/**)", deny);
+        if (OperatingSystem.IsWindows()) return;
+        Assert.Contains($"Read(/{theirs}/**)", deny);
+        Assert.DoesNotContain($"Read(/{mine}/**)", deny);
+        Assert.Contains($"Read(/{_root.FullName}/.claude/**)", deny);
         Assert.Contains("Read(//proc/**)", deny);
         Assert.Contains("Read(//app/**)", deny);
-        Assert.Contains("Read(//tmp/bm-search-1/.claude/**)", deny);   // The copied agent files.
+    }
+
+    [Fact]
+    public void Workspace_seed_replaces_the_claude_folder_once()
+    {
+        var seed = Directory.CreateDirectory(Path.Combine(_root.FullName, "seed", ".claude", "agents")).FullName;
+        File.WriteAllText(Path.Combine(seed, "a.md"), "new");
+        var workspace = Path.Combine(_root.FullName, "ws");
+        Directory.CreateDirectory(Path.Combine(workspace, ".claude", "agents"));
+        File.WriteAllText(Path.Combine(workspace, ".claude", "agents", "old.md"), "old");
+        Directory.CreateDirectory(Path.Combine(workspace, "data"));
+
+        WorkspaceSeed.Apply(new ClaudeOptions { WorkspacePath = workspace, SeedPath = Path.Combine(_root.FullName, "seed") }, NullLogger.Instance);
+
+        Assert.Equal("new", File.ReadAllText(Path.Combine(workspace, ".claude", "agents", "a.md")));
+        Assert.False(File.Exists(Path.Combine(workspace, ".claude", "agents", "old.md")));
+        Assert.True(Directory.Exists(Path.Combine(workspace, "data")));   // The data is not touched.
     }
 
     [Fact]

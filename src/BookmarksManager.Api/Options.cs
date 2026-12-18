@@ -28,11 +28,20 @@ public sealed class ClaudeOptions
     public string CliPath { get; set; } = "claude";
 
     /// <summary>
-    /// Folder with the agent files (<c>*.md</c>, the workspace folder <c>.claude/agents</c>). Before each run the app copies them to
-    /// <c>&lt;working folder&gt;/.claude/agents/</c>, where the CLI finds them; <c>--agent</c> chooses one by the <c>name</c> in its
-    /// frontmatter. Relative to the content root: development <c>../../.claude/agents</c>, container <c>.claude/agents</c> (= /app/.claude/agents).
+    /// The Claude workspace: the folder that contains <c>.claude/</c> (agents, and any skills or settings). Every
+    /// <c>claude -p</c> run starts in this folder, so the CLI finds the agents by the <c>name</c> in their frontmatter.
+    /// The data folder (<c>Storage:LocalPath</c>) must be inside it, next to <c>.claude/</c>, so that the search agent reads
+    /// it without <c>--add-dir</c>. Relative to the content root. Development: <c>../..</c> (the repository root, with
+    /// <c>.claude/</c> and <c>.data-dev/</c>). Container: <c>/home/bookmarks</c>.
     /// </summary>
-    public string AgentsPath { get; set; } = ".claude/agents";
+    public string WorkspacePath { get; set; } = ".";
+
+    /// <summary>
+    /// Optional. A folder that contains a <c>.claude/</c> folder to copy into <see cref="WorkspacePath"/> ONCE, when the app
+    /// starts (the old copy is replaced). Container: <c>/app/workspace-seed</c>, because the persistent <c>/home</c> disk of
+    /// App Service hides the files that the image puts under <c>/home</c>. Empty: no copy (development).
+    /// </summary>
+    public string? SeedPath { get; set; }
 
     /// <summary>HOME of the CLI process (its configuration and login). Empty: the HOME of the app user.</summary>
     public string? CliHome { get; set; }

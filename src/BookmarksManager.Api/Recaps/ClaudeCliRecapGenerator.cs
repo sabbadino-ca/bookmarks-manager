@@ -44,31 +44,22 @@ public sealed class ClaudeCliRecapGenerator(IClaudeCli cli, IOptions<ClaudeOptio
             </page>
             """;
 
-        // Empty working directory: the agent has no tools, and there is nothing to read anyway.
-        var dir = Directory.CreateTempSubdirectory("bm-recap-");
-        try
+        // The run starts in the workspace (ClaudeCli). The recap agent has no tool that reads files (only StructuredOutput).
+        var result = await cli.RunAsync(new ClaudeCliRequest
         {
-            var result = await cli.RunAsync(new ClaudeCliRequest
-            {
-                Agent = o.RecapAgent,
-                Prompt = prompt,
-                WorkingDirectory = dir.FullName,
-                // StructuredOutput: the internal tool of --json-schema (the agent file must list it).
-                ExpectedTools = [ClaudeCli.StructuredOutputTool],
-                ExtraArguments = ["--effort", o.RecapEffort, "--json-schema", Schema],
-                Timeout = TimeSpan.FromSeconds(o.RecapTimeoutSeconds),
-            }, ct);
+            Agent = o.RecapAgent,
+            Prompt = prompt,
+            // StructuredOutput: the internal tool of --json-schema (the agent file must list it).
+            ExpectedTools = [ClaudeCli.StructuredOutputTool],
+            ExtraArguments = ["--effort", o.RecapEffort, "--json-schema", Schema],
+            Timeout = TimeSpan.FromSeconds(o.RecapTimeoutSeconds),
+        }, ct);
 
-            // structured_output (from --json-schema, checked against the schema). Safety net: the JSON in the final text.
-            var json = result.StructuredOutput?.GetRawText() ?? result.ResultText;
-            if (string.IsNullOrWhiteSpace(json))
-                throw new RecapFailedException("The recap run gave no output.", $"Session: {result.SessionId}");
-            return ParseJson(json, RecapSource.Page, result.Model ?? o.RecapAgent, page.Truncated);
-        }
-        finally
-        {
-            try { dir.Delete(recursive: true); } catch (IOException) { }
-        }
+        // structured_output (from --json-schema, checked against the schema). Safety net: the JSON in the final text.
+        var json = result.StructuredOutput?.GetRawText() ?? result.ResultText;
+        if (string.IsNullOrWhiteSpace(json))
+            throw new RecapFailedException("The recap run gave no output.", $"Session: {result.SessionId}");
+        return ParseJson(json, RecapSource.Page, result.Model ?? o.RecapAgent, page.Truncated);
     }
 
     /// <summary>Reads the recap JSON (text around the JSON object is ignored).</summary>

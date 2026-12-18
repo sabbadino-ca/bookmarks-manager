@@ -1,7 +1,7 @@
 # Bookmarks Manager: ASP.NET Core API + React PWA + Claude Code CLI (headless, OAuth token).
 # Build: docker build -t bookmarks-manager .
 # Run:   docker run -p 8080:8080 -e CLAUDE_CODE_OAUTH_TOKEN=... -e Users__0__Id=... -v bm-data:/home/data bookmarks-manager
-# The agent files come from the workspace folder .claude/agents.
+# The agents (and any skills or settings) come from the repository folder .claude/.
 
 # Pinned Claude Code version. Change it only after a test run (the agent files and the result format depend on it).
 ARG CLAUDE_CODE_VERSION=2.1.352
@@ -34,12 +34,15 @@ RUN dotnet publish src/BookmarksManager.Api/BookmarksManager.Api.csproj -c Relea
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 COPY --from=claude /usr/local/bin/claude /usr/local/bin/claude
 COPY --from=api /app /app
-# Agent files (Claude:AgentsPath = .claude/agents, relative to /app). Before each run the app copies them to
-# <working folder>/.claude/agents/, where the CLI finds them by the name in their frontmatter.
-COPY .claude/agents/*.md /app/.claude/agents/
+# Claude workspace = /home/bookmarks (persistent disk): .claude/ and the data folder data/ side by side. Every claude run
+# starts there. The persistent /home mount hides image files under /home, so the image keeps .claude in
+# /app/workspace-seed and the app copies it to /home/bookmarks/.claude ONCE, at start (Claude:SeedPath).
+COPY .claude/ /app/workspace-seed/.claude/
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     Storage__Mode=Local \
-    Storage__LocalPath=/home/data \
+    Storage__LocalPath=/home/bookmarks/data \
+    Claude__WorkspacePath=/home/bookmarks \
+    Claude__SeedPath=/app/workspace-seed \
     Claude__CliPath=/usr/local/bin/claude
 WORKDIR /app
 EXPOSE 8080
