@@ -1,0 +1,113 @@
+using BookmarksManager.Api;
+using BookmarksManager.Api.Auth;
+using BookmarksManager.Api.Domain;
+using BookmarksManager.Api.Recaps;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace BookmarksManager.Tests;
+
+public class RecapTests
+{
+    private static RecapWorker NewWorker(BookmarkService service, RecapQueue queue, FakePageFetcher fetcher, FakeRecapGenerator generator) =>
+        new(queue, service, fetcher, generator,
+            new UserDirectory(new StaticOptionsMonitor<List<UserEntry>>([])),
+            Options.Create(new ClaudeOptions()), TimeProvider.System, NullLogger<RecapWorker>.Instance);
+
+    [Fact]
+    public async Task Readable_page_gives_page_recap()
+    {
+        var (service, _, queue) = TestData.NewService();
+        var user = await TestData.NewUserAsync(service);
+        var (bm, _) = await service.AddBookmarkAsync(user, "https://a.example", "a", null);
+        var fetcher = new FakePageFetcher { Page = new PageContent(bm.Url, "A", null, "text", Truncated: true) };
+        var generator = new FakeRecapGenerator();
+
+        await NewWorker(service, queue, fetcher, generator).ProcessAsync(new RecapJob(user, bm.Id), CancellationToken.None);
+
+        var recap = (await service.GetRecapAsync(user, bm.Id))!;
+        Assert.Equal(["page"], generator.Calls);
+        Assert.Equal(RecapStatus.Done, recap.Status);
+        Assert.Equal(RecapSource.Page, recap.Source);
+        Assert.True(recap.Truncated);
+        Assert.Equal("a", (await service.FindBookmarkAsync(user, bm.Id))!.Title); // A title given by the user stays.
+    }
+
+    [Fact]
+    public async Task Bookmark_without_title_gets_the_page_title()
+    {
+        var (service, _, queue) = TestData.NewService();
+        var user = await TestData.NewUserAsync(service);
+        var (bm, _) = await service.AddBookmarkAsync(user, "https://a.example/page", null, null);
+        Assert.Equal("a.example", bm.Title);
+        var fetcher = new FakePageFetcher { Page = new PageContent(bm.Url, "The real title", null, "text", false) };
+
+        await NewWorker(service, queue, fetcher, new FakeRecapGenerator()).ProcessAsync(new RecapJob(user, bm.Id), CancellationToken.None);
+
+        Assert.Equal("The real title", (await service.FindBookmarkAsync(user, bm.Id))!.Title);
+    }
+
+    [Theory]
+    [InlineData(true, RecapSource.WebFetch, new[] { "web_fetch" })]
+    [InlineData(false, RecapSource.Title, new[] { "web_fetch", "title" })]
+    public async Task Unreadable_page_falls_back(bool webFetchWorks, string expectedSource, string[] expectedCalls)
+    {
+        var (service, _, queue) = TestData.NewService();
+        var user = await TestData.NewUserAsync(service);
+        var (bm, _) = await service.AddBookmarkAsync(user, "https://a.example", "a", null);
+        var generator = new FakeRecapGenerator { WebFetchWorks = webFetchWorks };
+
+        await NewWorker(service, queue, new FakePageFetcher(), generator).ProcessAsync(new RecapJob(user, bm.Id), CancellationToken.None);
+
+        Assert.Equal(expectedCalls, generator.Calls);
+        Assert.Equal(expectedSource, (await service.GetRecapAsync(user, bm.Id))!.Source);
+    }
+
+    [Fact]
+    public void Extract_gets_main_text_of_html()
+    {
+        var paragraph = string.Concat(Enumerable.Repeat("Minimal APIs are a simplified way to build HTTP APIs in ASP.NET Core. ", 10));
+        var html = $"""
+            <html><head><title>Minimal APIs overview</title>
+            <meta name="description" content="Learn minimal APIs"></head>
+            <body><nav>Home | Docs | Login</nav>
+            <article><h1>Minimal APIs overview</h1><p>{paragraph}</p><p>{paragraph}</p></article>
+            <footer>Copyright</footer></body></html>
+            """;
+
+        var page = PageFetcher.Extract("https://learn.example/minimal", html);
+
+        Assert.NotNull(page);
+        Assert.Contains("Minimal APIs", page.Title);
+        Assert.Contains("simplified way to build HTTP APIs", page.Text);
+        Assert.False(page.Truncated);
+    }
+
+    [Fact]
+    public void Extract_returns_null_for_page_without_text()
+    {
+        Assert.Null(PageFetcher.Extract("https://x.example", "<html><body><div id='app'></div><script>load()</script></body></html>"));
+    }
+
+    [Fact]
+    public void Recap_json_is_parsed_and_tags_are_normalized()
+    {
+        var r = ClaudeRecapGenerator.ParseJson("""{"summary": " A page. ", "tags": ["CSharp", "csharp", " Web "], "language": "en"}""", RecapSource.Page, "m", false);
+
+        Assert.Equal("A page.", r.Summary);
+        Assert.Equal(["csharp", "web"], r.Tags);
+    }
+
+    [Fact]
+    public void Empty_recap_is_an_error()
+    {
+        Assert.Throws<RecapFailedException>(() => ClaudeRecapGenerator.ParseJson("""{"summary": "", "tags": [], "language": "en"}""", RecapSource.Page, "m", false));
+    }
+}
+
+public sealed class StaticOptionsMonitor<T>(T value) : IOptionsMonitor<T>
+{
+    public T CurrentValue => value;
+    public T Get(string? name) => value;
+    public IDisposable? OnChange(Action<T, string?> listener) => null;
+}

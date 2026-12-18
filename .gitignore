@@ -485,3 +485,9 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Local development data (Storage:Mode=Local)
+.data-dev/
+
+# Frontend build output copied into the API
+src/BookmarksManager.Api/wwwroot/
