@@ -20,6 +20,7 @@ The design and the decisions are in [PLAN.md](PLAN.md).
 | `tests/BookmarksManager.Tests` | xUnit tests (store, tree rules, recap worker, search, CLI runner, HTTP API). |
 | `agents/` | The Claude Code agents: `bookmark-recap.md`, `bookmark-search.md`. |
 | `Dockerfile` | Container image: .NET runtime + API + frontend + pinned Claude Code + agent files. |
+| `infra/` | Azure resources: `main.bicep` and `deploy.ps1` (run by hand). |
 | `tools/make-icons.mjs` | Makes the PWA PNG icons. |
 
 ## Storage
@@ -92,13 +93,35 @@ v1 kept the data in Claude Managed Agents memory stores. This version has no API
 
 ## Deploy to Azure App Service (container)
 
-1. Make a Linux **Web App for Containers** (plan B2 or higher: each Claude Code run is a separate process), **Always On** = on, 1 instance.
-2. App settings:
-   - `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true` (persistent `/home`, where `/home/data` is), `WEBSITES_PORT=8080`
-   - `CLAUDE_CODE_OAUTH_TOKEN`
-   - for each user: `Users__N__Id`, `Users__N__KeyHash`, `Users__N__MemoryStoreId`
-   - remove `ANTHROPIC_API_KEY`, `Claude__SearchAgentId`, `Claude__SearchEnvironmentId` (v1).
-3. Registry: the workflow pushes the image to `ghcr.io/<owner>/<repo>`. Make the package public, or give the Web App a GitHub token with `read:packages` (Deployment Center > Registry settings).
-4. GitHub: repository variable `AZURE_WEBAPP_NAME`, secret `AZURE_WEBAPP_PUBLISH_PROFILE`.
-   The workflow `.github/workflows/deploy.yml` builds, tests, builds the image and deploys it on each push to `main`.
-5. Backup: the disk has no version history. Use App Service backup, or `export --all` on a schedule.
+Two parts:
+
+| Part | What | How |
+|---|---|---|
+| Azure resources | Container registry (Basic), App Service plan (Linux, B2, 1 instance), Web App for Containers, all app settings | `infra/main.bicep`, deployed by hand with `infra/deploy.ps1` from your computer |
+| App | Build, test, image, deploy | GitHub workflow `.github/workflows/deploy.yml`, on each push to `main` (or manual start) |
+
+GitHub has no Azure management rights: it only pushes the image to the registry (registry user and password) and deploys it with the publish profile.
+
+### 1. Azure resources (first time, and after each change of `infra/` or of the users)
+
+Requirements: PowerShell 7, Azure CLI logged in (`az login`) with **Owner** on the subscription or the resource group (the template gives the Web App the AcrPull role), optional GitHub CLI (`gh auth login`) in this repository.
+
+1. Copy `infra/users.example.json` to `infra/users.local.json` (not in git) and put the users in it (`add-user` prints the values).
+2. Run:
+   ```powershell
+   $env:CLAUDE_CODE_OAUTH_TOKEN = '<token from claude setup-token>'
+   ./infra/deploy.ps1 -SetGitHubSecrets      # options: -ResourceGroup (default rg-bookmarks-manager), -Location (default italynorth), -WebAppName, -RegistryName
+   ```
+   The script creates the resource group, deploys the template, keeps the image that runs now, and sets in GitHub:
+   variables `AZURE_WEBAPP_NAME`, `ACR_LOGIN_SERVER`; secrets `ACR_USERNAME`, `ACR_PASSWORD`, `AZURE_WEBAPP_PUBLISH_PROFILE`.
+   Without `-SetGitHubSecrets` it prints the commands to get the values.
+
+The template owns **all** the app settings (`CLAUDE_CODE_OAUTH_TOKEN`, `Users__N__*`, `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`, `WEBSITES_PORT=8080`): a setting added by hand in the portal is removed at the next run. To add a user or change the token: change `users.local.json` or the token, then run the script again.
+
+### 2. App
+
+Push to `main`, or start the workflow "Build, test and deploy" by hand. Jobs: `build` (frontend + tests), `image` (Docker image `<registry>/bookmarks-manager:<commit>`, pushed to the registry), `deploy` (publish profile; the Web App pulls the image with its managed identity). Pull requests run `build` and build the image without a push.
+
+### Not included
+
+No backup for now: the disk has no version history. Use `export --all` from time to time.
