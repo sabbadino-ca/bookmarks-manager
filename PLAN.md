@@ -165,3 +165,14 @@ Import from browser HTML export, browser extension, sign-up UI, embeddings, more
   - export -> JSON contains all folders, bookmarks, recaps.
 - UI: Chrome DevTools MCP to click through tree CRUD, search, `/add`; Lighthouse: PWA installable.
 - After Azure deploy: install the PWA on Android, share a page from Chrome -> bookmark in Inbox with a recap. Bookmarklet test in Edge and Chrome (work + personal profiles).
+
+## Implementation notes (2026-12-18)
+Changes and details found during phases 1–5:
+- The solution file is `BookmarksManager.slnx` (the format of the current .NET SDK), not `.sln`.
+- `Storage:Mode` has 3 values: `Claude` (memory stores, production), `Local` (folder `.data-dev/`, for development without Anthropic access), `InMemory` (tests). Development uses `Local`.
+- Search agent: `bash` has the permission policy `always_allow`. Nobody watches a search to approve a call, and the sandbox has no network and a read-only mount.
+- Search environment: networking `limited` with no hosts. `jq` is not sure to be in the container, so the prompt tells the agent to use `grep`, and `jq` or `python3` if they are installed.
+- Search request has an optional `searchId` (made by the UI), so that Cancel can find the running search.
+- Recap worker: a bookmark saved without a title (the default title is the host name) gets the title of the page.
+- Bookmarks open with a double-click in the tree (a single click selects).
+- PWA icons are made by `tools/make-icons.mjs`.
