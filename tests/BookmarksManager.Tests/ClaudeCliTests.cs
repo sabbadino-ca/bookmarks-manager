@@ -19,12 +19,19 @@ public sealed class ClaudeCliTests : IDisposable
 
     private static bool Skip => OperatingSystem.IsWindows();
 
+    private string AgentsPath()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_dir.FullName, "agents-src")).FullName;
+        File.WriteAllText(Path.Combine(dir, "bookmark-recap.md"), "---\nname: bookmark-recap\ndescription: test\ntools: []\n---\nTest.\n");
+        return dir;
+    }
+
     private ClaudeCli NewCli(string script, string? cliHome = null)
     {
         var path = Path.Combine(_dir.FullName, "claude");
         File.WriteAllText(path, "#!/usr/bin/env bash\n" + script);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = path, CliHome = cliHome, OAuthToken = Token }), NullLogger<ClaudeCli>.Instance);
+        return new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = path, CliHome = cliHome, OAuthToken = Token, AgentsPath = AgentsPath() }), NullLogger<ClaudeCli>.Instance);
     }
 
     private ClaudeCliRequest Request(IReadOnlyList<string>? tools = null, int timeoutSeconds = 30) => new()
@@ -39,6 +46,7 @@ public sealed class ClaudeCliTests : IDisposable
 
     private const string RecordScript = """
         printf '%s\n' "$@" > args.txt
+        ls .claude/agents > agents.txt
         cat > stdin.txt
         env > env.txt
 
@@ -65,6 +73,8 @@ public sealed class ClaudeCliTests : IDisposable
 
             Assert.Equal(ClaudeCli.BuildArguments(request), File.ReadAllLines(Path.Combine(_dir.FullName, "args.txt")));
             Assert.Equal(request.Prompt, File.ReadAllText(Path.Combine(_dir.FullName, "stdin.txt")));
+            Assert.Equal(["bookmark-recap.md"], File.ReadAllLines(Path.Combine(_dir.FullName, "agents.txt")));   // Copied for the run.
+            Assert.False(Directory.Exists(Path.Combine(_dir.FullName, ".claude", "agents")));                    // Removed after the run.
             var env = File.ReadAllLines(Path.Combine(_dir.FullName, "env.txt"));
             Assert.Contains($"CLAUDE_CODE_OAUTH_TOKEN={Token}", env);
             Assert.Contains($"HOME={home}", env);
@@ -207,11 +217,22 @@ public sealed class ClaudeCliTests : IDisposable
     [Fact]
     public async Task Missing_executable_gives_a_clear_error()
     {
-        var cli = new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = Path.Combine(_dir.FullName, "no-such-claude") }), NullLogger<ClaudeCli>.Instance);
+        var cli = new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = Path.Combine(_dir.FullName, "no-such-claude"), AgentsPath = AgentsPath() }), NullLogger<ClaudeCli>.Instance);
 
         var ex = await Assert.ThrowsAsync<ClaudeCliException>(() => cli.RunAsync(Request()));
 
         Assert.Contains("Cannot start the Claude Code CLI", ex.Message);
+    }
+
+    [Fact]
+    public async Task Missing_agents_folder_is_reported_before_the_cli_starts()
+    {
+        var cli = new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = "claude", AgentsPath = Path.Combine(_dir.FullName, "nothing-here") }), NullLogger<ClaudeCli>.Instance);
+
+        var ex = await Assert.ThrowsAsync<ClaudeCliException>(() => cli.RunAsync(Request()));
+
+        Assert.Equal(ClaudeCliErrorKind.AgentNotFound, ex.Kind);
+        Assert.Contains("Claude:AgentsPath", ex.Message);
     }
 
     [Fact]

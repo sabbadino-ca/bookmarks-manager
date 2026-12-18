@@ -9,7 +9,7 @@ namespace BookmarksManager.Api.Claude;
 /// <summary>One headless Claude Code run: <c>claude -p --agent &lt;Agent&gt;</c>, prompt on stdin.</summary>
 public sealed record ClaudeCliRequest
 {
-    /// <summary>Name of the agent file (<c>&lt;HOME&gt;/.claude/agents/&lt;Agent&gt;.md</c>).</summary>
+    /// <summary>The <c>name</c> in the frontmatter of an agent file in <see cref="ClaudeOptions.AgentsPath"/>.</summary>
     public required string Agent { get; init; }
 
     /// <summary>The user message. It goes through stdin, never as an argument (it can be 100k characters).</summary>
@@ -141,6 +141,39 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
         foreach (var a in arguments) psi.ArgumentList.Add(a);
         SetEnvironment(psi, o.CliHome, token);
 
+        // The agent files go into <working folder>/.claude/agents/: the CLI looks for project agents in its working folder.
+        var agentsDir = CopyAgents(o.AgentsPath, request.WorkingDirectory, run);
+        try
+        {
+            return await StartAndWaitAsync(psi, request, run, ct);
+        }
+        finally
+        {
+            try { Directory.Delete(agentsDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>
+    /// Copies all agent files (<c>*.md</c>) of <paramref name="agentsPath"/> to <c>&lt;workingDirectory&gt;/.claude/agents/</c>.
+    /// <c>--agent</c> then chooses one by the <c>name</c> in its frontmatter. Returns the folder of the copies.
+    /// </summary>
+    private static string CopyAgents(string agentsPath, string workingDirectory, RunInfo run)
+    {
+        var agent = run.Request.Agent;
+        var files = Directory.Exists(agentsPath) ? Directory.GetFiles(agentsPath, "*.md") : [];
+        if (files.Length == 0)
+            throw new ClaudeCliException(ClaudeCliErrorKind.AgentNotFound,
+                $"No agent files in '{agentsPath}' (setting Claude:AgentsPath). The agent '{agent}' cannot run.",
+                run.Describe());
+        var target = Path.Combine(workingDirectory, ".claude", "agents");
+        Directory.CreateDirectory(target);
+        foreach (var file in files) File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
+        return target;
+    }
+
+    private async Task<ClaudeCliResult> StartAndWaitAsync(ProcessStartInfo psi, ClaudeCliRequest request, RunInfo run, CancellationToken ct)
+    {
+        var o = options.Value;
         using var process = new Process { StartInfo = psi };
         var watch = Stopwatch.StartNew();
         try
@@ -246,7 +279,7 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
         {
             if (run.Stderr.Contains("--agent", StringComparison.Ordinal) && run.Stderr.Contains("not found", StringComparison.OrdinalIgnoreCase))
                 throw new ClaudeCliException(ClaudeCliErrorKind.AgentNotFound,
-                    $"The Claude Code agent '{run.Request.Agent}' was not found. Copy agents/{run.Request.Agent}.md to <HOME>/.claude/agents/ (see Claude:CliHome).",
+                    $"The Claude Code agent '{run.Request.Agent}' was not found: no file in Claude:AgentsPath ('{options.Value.AgentsPath}') has 'name: {run.Request.Agent}' in its frontmatter.",
                     run.Describe());
             throw new ClaudeCliException(ClaudeCliErrorKind.Failed,
                 $"The Claude Code CLI ended without a result (exit code {run.ExitCode}).", run.Describe());
@@ -349,7 +382,7 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
             sb.AppendLine("Claude Code CLI run");
             sb.AppendLine($"Agent: {Request.Agent}");
             sb.AppendLine($"Command: {cliPath} {string.Join(' ', arguments.Select(Quote))}");
-            sb.AppendLine($"Working directory: {Request.WorkingDirectory}");
+            sb.AppendLine($"Working directory: {Request.WorkingDirectory} (agents copied to .claude/agents/)");
             sb.AppendLine($"Prompt: {Request.Prompt.Length} characters (stdin)");
             sb.AppendLine($"Token ({TokenVariable}): {(string.IsNullOrWhiteSpace(token) ? "NOT SET" : "set")}");
             sb.AppendLine($"Exit code: {(ExitCode?.ToString() ?? "-")}");

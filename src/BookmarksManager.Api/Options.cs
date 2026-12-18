@@ -28,9 +28,13 @@ public sealed class ClaudeOptions
     public string CliPath { get; set; } = "claude";
 
     /// <summary>
-    /// HOME of the CLI process. It must contain <c>.claude/agents/bookmark-recap.md</c> and <c>bookmark-search.md</c>.
-    /// Empty: the HOME of the app user. Container: <c>/app/claude-home</c> (not under <c>/home</c>).
+    /// Folder with the agent files (<c>*.md</c>, the workspace folder <c>.claude/agents</c>). Before each run the app copies them to
+    /// <c>&lt;working folder&gt;/.claude/agents/</c>, where the CLI finds them; <c>--agent</c> chooses one by the <c>name</c> in its
+    /// frontmatter. Relative to the content root: development <c>../../.claude/agents</c>, container <c>.claude/agents</c> (= /app/.claude/agents).
     /// </summary>
+    public string AgentsPath { get; set; } = ".claude/agents";
+
+    /// <summary>HOME of the CLI process (its configuration and login). Empty: the HOME of the app user.</summary>
     public string? CliHome { get; set; }
 
     /// <summary>The OAuth token. Empty: the environment variable <c>CLAUDE_CODE_OAUTH_TOKEN</c>, or the CLI login.</summary>

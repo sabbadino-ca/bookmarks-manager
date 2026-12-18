@@ -84,7 +84,10 @@ public sealed class ClaudeAgentClientTests : IDisposable
         Assert.True(request.LogEvents);
         var settings = request.ExtraArguments[request.ExtraArguments.ToList().IndexOf("--settings") + 1];
         if (!OperatingSystem.IsWindows())
+        {
             Assert.Contains($"Read(/{store.RootPath}/**)", settings);
+            Assert.Contains($"Read(/{request.WorkingDirectory}/.claude/**)", settings);
+        }
         Assert.Equal("find x", request.Prompt);
         Assert.Equal("""{"results": []}""", answer.Text);
         Assert.Equal("session-1", answer.SessionId);
@@ -93,13 +96,13 @@ public sealed class ClaudeAgentClientTests : IDisposable
     [Fact]
     public void Deny_settings_block_data_root_proc_and_app()
     {
-        var json = ClaudeCliSearchAgentClient.DenySettings("/home/data/", "/app/claude-home");
+        var json = ClaudeCliSearchAgentClient.DenySettings("/home/data/", "/tmp/bm-search-1");
 
         var deny = JsonDocument.Parse(json).RootElement.GetProperty("permissions").GetProperty("deny").EnumerateArray().Select(e => e.GetString()).ToList();
         Assert.Contains("Read(//home/data/**)", deny);
         Assert.Contains("Read(//proc/**)", deny);
         Assert.Contains("Read(//app/**)", deny);
-        Assert.Contains("Read(//app/claude-home/**)", deny);
+        Assert.Contains("Read(//tmp/bm-search-1/.claude/**)", deny);   // The copied agent files.
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 ---
 name: bookmark-search
-description: Searches one user's bookmark collection (the current working directory) with read-only tools. Used by the app with `claude -p --agent bookmark-search`.
+description: Searches one user's bookmark collection (the current working directory) with read-only tools. Used by the app with `claude -p --agent bookmark-search` (the app copies this file to the working folder of each run).
 model: claude-opus-5-5
 effort: medium
 # Read-only tools only. No Bash: the tools run on the app server, not in a sandbox.

@@ -1,6 +1,6 @@
 ---
 name: bookmark-recap
-description: Writes the recap of one web page from its full text, for the bookmark manager. Used by the app with `claude -p --agent bookmark-recap`.
+description: Writes the recap of one web page from its full text, for the bookmark manager. Used by the app with `claude -p --agent bookmark-recap` (the app copies this file to the working folder of each run).
 model: claude-opus-5-5
 effort: low
 # No real tools: the app downloads the page and sends its full text in the user message.

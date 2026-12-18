@@ -19,6 +19,7 @@ var builder = WebApplication.CreateBuilder(args.Skip(commandArgs.Length).ToArray
 builder.Services.Configure<List<UserEntry>>(builder.Configuration.GetSection("Users"));
 builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection("Storage"));
 builder.Services.Configure<ClaudeOptions>(builder.Configuration.GetSection("Claude"));
+builder.Services.PostConfigure<ClaudeOptions>(o => o.AgentsPath = Path.GetFullPath(o.AgentsPath, builder.Environment.ContentRootPath));
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IMemoryStoreClient>(sp =>

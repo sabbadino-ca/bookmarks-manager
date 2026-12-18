@@ -56,7 +56,7 @@ public sealed class ClaudeCliSearchAgentClient(IClaudeCli cli, IMemoryStoreClien
                     "--effort", o.SearchEffort,
                     "--max-turns", o.SearchMaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     "--json-schema", Schema,
-                    "--settings", DenySettings(local.RootPath, o.CliHome),
+                    "--settings", DenySettings(local.RootPath, work.FullName),
                 ],
                 // The search service has its own (shorter) time-out; this one is a safety net.
                 Timeout = TimeSpan.FromSeconds(o.SearchTimeoutSeconds + 30),
@@ -75,13 +75,13 @@ public sealed class ClaudeCliSearchAgentClient(IClaudeCli cli, IMemoryStoreClien
     }
 
     /// <summary>
-    /// <c>--settings</c> JSON with deny rules for reads outside the copy. Deny rules win over allow rules.
+    /// <c>--settings</c> JSON with deny rules for reads outside the copy, and for the agent files copied into it
+    /// (<c>&lt;work&gt;/.claude</c>: the agent does not search in its own prompt). Deny rules win over allow rules.
     /// Absolute paths use the <c>//</c> prefix of Claude Code permission rules.
     /// </summary>
-    public static string DenySettings(string dataRoot, string? cliHome)
+    public static string DenySettings(string dataRoot, string workDirectory)
     {
-        var paths = new List<string> { dataRoot, "/proc", "/sys", "/app", "/root" };
-        if (!string.IsNullOrWhiteSpace(cliHome)) paths.Add(cliHome);
+        var paths = new List<string> { dataRoot, "/proc", "/sys", "/app", "/root", Path.Combine(workDirectory, ".claude") };
         var deny = paths
             .Select(p => p.Replace('\\', '/').TrimEnd('/'))
             .Where(p => p.StartsWith('/'))   // Linux paths (production). Windows: no deny rules.
