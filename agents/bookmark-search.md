@@ -4,10 +4,12 @@ description: Searches one user's bookmark collection (the current working direct
 model: claude-opus-5-5
 effort: medium
 # Read-only tools only. No Bash: the tools run on the app server, not in a sandbox.
-# The app also gives --tools "Read,Grep,Glob" and --permission-mode dontAsk on the
-# command line, so a missing agent file never gives more tools.
-tools: Read, Grep, Glob
-permissionMode: dontAsk
+# StructuredOutput is the internal tool that `--json-schema` adds (final JSON answer).
+# The app checks the tool list of the session (init event) and stops the run if it is
+# not exactly Read, Grep, Glob, StructuredOutput. The permission mode comes from the command line
+# (--permission-mode dontAsk): a `permissionMode` field here does not change the mode
+# of the main session.
+tools: Read, Grep, Glob, StructuredOutput
 maxTurns: 30
 ---
 

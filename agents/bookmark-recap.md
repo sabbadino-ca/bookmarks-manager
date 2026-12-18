@@ -3,11 +3,15 @@ name: bookmark-recap
 description: Writes the recap of one web page from its full text, for the bookmark manager. Used by the app with `claude -p --agent bookmark-recap`.
 model: claude-opus-5-5
 effort: low
-# No tools: the app downloads the page and sends its full text in the user message.
-# An omitted `tools` field gives ALL tools, so the built-in tools are listed here,
-# the app also gives --tools "" on the command line, and runs the process in an empty folder.
-disallowedTools: Bash, Edit, Write, NotebookEdit, Read, Grep, Glob, WebFetch, WebSearch, Agent
-permissionMode: dontAsk
+# No real tools: the app downloads the page and sends its full text in the user message.
+# StructuredOutput is the internal tool that `--json-schema` adds: the agent gives the recap
+# JSON with it (result field `structured_output`). It exists only in runs with --json-schema.
+# Without it in this list, `--json-schema` gives no structured output (checked with Claude Code 2.1.352).
+# Do NOT omit the field: without it the agent gets all tools (`disallowedTools` does not list all of them).
+# The app checks the tool list of the session (init event) and stops the run if it is not exactly this.
+# The permission mode comes from the command line (--permission-mode dontAsk): a
+# `permissionMode` field here does not change the mode of the main session.
+tools: [StructuredOutput]
 ---
 
 You write short recaps of web pages for a personal bookmark manager.
