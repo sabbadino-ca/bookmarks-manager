@@ -486,11 +486,61 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 
-# Local development data (Storage:Mode=Local)
-.data-dev/
+##
+## Bookmarks Manager: rules for this repository (the rules above are the C# template)
+##
 
-# Frontend build output copied into the API
+# --- Application data and build output ---
+# Local development data (Storage:Mode=Local): bookmarks of the test users
+.data-dev/
+# Frontend build output copied into the API (vite build -> ../BookmarksManager.Api/wwwroot)
 src/BookmarksManager.Api/wwwroot/
 
-# Users of the Azure deploy (infra/deploy.ps1): not in git
+# --- Frontend (Node.js, Vite, TypeScript) ---
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+.eslintcache
+.npm/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.local
+
+# --- Claude Code ---
+# Personal settings and notes of a developer (the shared agents in .claude/agents stay in git)
+.claude/settings.local.json
+CLAUDE.local.md
+
+# --- Secrets ---
+# Never in git: the Claude Code OAuth token, API keys of the users, certificates
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.publishsettings
+*.PublishSettings
+
+# --- Azure (infra/) ---
+# Users of the Azure deploy (infra/deploy.ps1): they contain key hashes
 infra/*.local.json
+# Output of `bicep build` (ARM JSON made from main.bicep)
+infra/main.json
+
+# --- Tests and tools ---
+coverage/
+playwright-report/
+test-results/
+
+# --- Operating system and editors ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+*~
+*.swp
