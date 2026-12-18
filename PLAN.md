@@ -73,7 +73,8 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
   /folders/{id}.json          { id, parentId, title, order, createdAt, updatedAt }
   /bookmarks/{id}.json        { id, parentId, title, url, order, createdAt, updatedAt }
   /recaps/{bookmarkId}.json   { bookmarkId, status: pending|done|failed, summary, tags[], language,
-                                source: page (old recaps: web_fetch|title), error, model, updatedAt }
+                                source: page (old recaps: web_fetch|title), error, failedStep, errorDetails,
+                                model, updatedAt }
   ```
 - Folders are NOT directories: `parentId` gives the tree. So "move" is ONE update of one file (no mass rename, no partial state).
 - `order` is a fractional number (a value between the two neighbours) -> a move or re-order changes only one file.
@@ -113,13 +114,29 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
   3. One CLI run (`ClaudeCli`): `claude -p --agent bookmark-recap --tools "" --effort low --json-schema <{summary, tags[], language}> ...`, working directory = an empty temporary folder. The page (`<page>` with URL, title, description, text) goes through stdin. `--tools ""` is a safety net: if the agent file is not found, the run still has no tools.
   4. The server writes `/recaps/{id}.json` (status `done`, `source: "page"`).
 - **No fallback (for now).** If step 1 or 2 fails (HTTP error, login wall, site that blocks the server, too little text), there is no Claude run and no recap: the recap gets status `failed` and `error` = the reason (for example "HTTP 403", "The page has too little text"). The same for a refusal or an error result of the CLI run.
-  The UI already flags it: red warning icon on the bookmark in the tree ("AI recap failed") and a red message with the reason in the detail panel. "Run recap again" stays available.
+  The UI shows the error text, not only an icon, and the full details with the stack trace (see "Recap errors: full details"). "Run recap again" stays available.
 - Rate-limit or expired-token errors: the recap stays `pending`; the worker waits and tries again later.
 - URL safety (`PageFetcher` has no check today): before step 1, refuse URLs whose host resolves to a loopback, private, link-local (for example `169.254.169.254`) or other internal address. Bookmarks are added by authenticated users, but a URL must not reach internal services of the App Service. Check also after each redirect.
 - Removed (API-only features): the server-side `web_fetch` fallback and the server-side refusal fallback (`fallbacks: "default"`).
 - Page text longer than about 100k characters is cut, and the recap records this.
 - The recap run has NO tools and NO access to the store (empty working directory): a malicious page cannot change data.
 - `IRecapGenerator`: only `FromPageAsync` stays (`FromWebFetchAsync` and `FromTitleAsync` are removed). `ClaudeRecapGenerator` is replaced by `ClaudeCliRecapGenerator`. `RecapWorker`: a page-read error -> `SaveFailedAsync` with the reason.
+- Recap errors: full details
+  - Every failure keeps ALL the data, in the recap file:
+    - `error`: one line, for example "Page read failed: HTTP 403 Forbidden".
+    - `failedStep`: `page` (download or text extraction), `claude` (CLI run) or `save`.
+    - `errorDetails`: full text, made by the server:
+      - always: time, bookmark URL, the full exception (`exception.ToString()`: type, message, stack trace, all inner exceptions);
+      - page step: final URL after redirects, HTTP status and reason, content type, size in bytes, length of the extracted text, the reason of the refusal (for example "too little text: 120 characters, minimum 500");
+      - claude step: the CLI arguments (not the page text), exit code, duration, `is_error`, `subtype` and `result` text of the JSON result, the last 16 KB of stderr.
+    - Max 64 KB for `errorDetails` (cut at the start of the stderr part if longer). Secrets are removed before the save: the value of `CLAUDE_CODE_OAUTH_TOKEN` and any other secret setting is replaced by `***`.
+  - `PageFetcher` does not return `null` on a failure any more: it throws `PageReadException` with the data above.
+  - The log has the same full exception.
+  - API: `GET /api/tree` gives `recapError` (the one-line `error`) for each bookmark; `GET /api/bookmarks/{id}/recap` gives `error`, `failedStep` and `errorDetails`.
+  - UI:
+    - Tree: next to the title of the bookmark, a red "Recap failed" label with the one-line error (cut to the row width); the tooltip shows the full line.
+    - Detail panel: red alert with the one-line error, the step and the time; below it, the full `errorDetails` in a scrollable monospace box (open by default) with a "Copy" button; "Run recap again" button.
+  - The details are visible only to the owner of the bookmark (API key per user). They show internal data such as server paths: accepted, because this is a personal app.
 - Later option (not now): a fallback. Claude Code `WebFetch` is not a good one: a separate model (Haiku) reads the page and gives only an answer to the agent ("For most pages, Claude doesn't see the full text", Claude Code tools reference).
 
 ### AI search (`claude -p --agent bookmark-search`)
@@ -191,7 +208,7 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
    1. Check the "Open points to verify" below with a real token (small test runs) before the code change.
    2. Storage: `Storage:Mode=Local` on `/home/data`, import command for the old export, backup.
    3. `ClaudeCli` runner + tests (arguments, stdin, clean environment, result parse, timeout, kill).
-   4. Recap: `ClaudeCliRecapGenerator` with `--agent bookmark-recap` (one run, no tools); no fallback: page-read error -> recap `failed` with the reason; URL safety check in `PageFetcher`. UI: no change (the "failed" flag exists; old `web_fetch` / `title` labels stay for old recaps).
+   4. Recap: `ClaudeCliRecapGenerator` with `--agent bookmark-recap` (one run, no tools); no fallback: page-read error -> recap `failed`; URL safety check in `PageFetcher`; full error details (`PageReadException`, `failedStep`, `errorDetails`, secret removal); UI: error label in the tree, details box with Copy in the detail panel (old `web_fetch` / `title` labels stay for old recaps).
    5. Search: `ClaudeCliSearchAgentClient` with `--agent bookmark-search`; isolation test.
    6. Remove: NuGet `Anthropic`, `ClaudeMemoryStoreClient`, `ClaudeRecapGenerator`, `ClaudeSearchAgentClient`, settings `Claude:SearchAgentId`, `Claude:SearchEnvironmentId`, `Claude:SearchBudgetUsd`, `Claude:Model` (the model is in the agent files). Done already: `agents/bookmark-search/environment.yaml` removed, agent files converted.
    7. Dockerfile (.NET runtime + pinned Claude Code + agent files in `/app/claude-home`), Web App for Containers, plan B2, `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`, setting `CLAUDE_CODE_OAUTH_TOKEN`; `deploy.yml` builds and pushes the image.
@@ -211,7 +228,7 @@ Import from browser HTML export, browser extension, sign-up UI, embeddings, more
 
 ## Verification
 - `dotnet test` (store and Claude clients behind interfaces, fakes in tests): cache build from the store files, move rules (no folder into its own child, 1 file updated), fractional order, recursive delete order, orphan repair, 409 precondition retry, search scope (sub-folder ids), result parser (bad JSON -> clear error; ids out of scope dropped), auth.
-  Phase 7: `ClaudeCli` argument list (agent name, `--tools`, `--permission-mode dontAsk`, never `--bare`), prompt on stdin, clean child environment, result parse (success, `is_error`, refusal, no structured output), timeout and cancel kill the process (fake CLI script). Recap worker: page-read error -> recap `failed` with the reason and NO CLI run; URL safety check refuses internal addresses (also after a redirect).
+  Phase 7: `ClaudeCli` argument list (agent name, `--tools`, `--permission-mode dontAsk`, never `--bare`), prompt on stdin, clean child environment, result parse (success, `is_error`, refusal, no structured output), timeout and cancel kill the process (fake CLI script). Recap worker: page-read error -> recap `failed` with `failedStep: page`, full `errorDetails` (stack trace included) and NO CLI run; CLI error -> `failedStep: claude` with exit code and stderr; the token value never appears in `errorDetails`; URL safety check refuses internal addresses (also after a redirect).
 - Local run (`dotnet run` + `npm run dev`, a test user with its own store), with `curl -H "X-Api-Key: ..."`:
   - add a bookmark -> file in the store folder -> recap `pending` -> `done`.
   - restart the API -> the tree loads from the store; a `pending` recap completes.
