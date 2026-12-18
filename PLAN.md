@@ -48,9 +48,9 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
 - Executable path from setting `Claude:CliPath` (default `claude`). Claude Code version pinned in the Dockerfile (2.1.352).
 - Arguments in `ProcessStartInfo.ArgumentList` (no shell). The prompt goes through **stdin**, never as an argument (page text can be 100k characters; Linux limits one argument to 128 KB).
 - Clean environment for the child process: only `PATH`, `HOME`, locale, temp and proxy variables, `CLAUDE_CODE_OAUTH_TOKEN` (setting `Claude:OAuthToken` or the environment), `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. Never `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`, never `Users__*`.
-- Working directory of every run: the Claude workspace `Claude:WorkspacePath` (see "Claude workspace"). No copy before a run. No `<workspace>/.claude/agents/*.md` -> `AgentNotFound` before the CLI starts.
+- Working directory: the Claude workspace `Claude:WorkspacePath` (see "Claude workspace"), or a folder inside it (`ClaudeCliRequest.WorkingDirectory`; the search uses the user's folder). The CLI finds the agents in `.claude/agents` of a parent folder. No copy before a run. No `<workspace>/.claude/agents/*.md` -> `AgentNotFound`, and a working directory outside the workspace -> error, before the CLI starts.
 - `HOME` of the child: `Claude:CliHome`, empty = the HOME of the app user (CLI configuration and login only). A CLAUDE.md in the workspace or in HOME is loaded into every run (also with `--agent`): only put there what the agents may read.
-- Arguments: `-p --agent <name> --permission-mode dontAsk --strict-mcp-config --no-session-persistence --output-format stream-json --verbose`, then per run `--effort <level> --json-schema <schema>` (search also `--max-turns`, `--settings <deny rules>`).
+- Arguments: `-p --agent <name> --permission-mode dontAsk --strict-mcp-config --no-session-persistence --output-format stream-json --verbose`, then per run `--effort <level> --json-schema <schema>` (search also `--max-turns`).
   - **The tool list is only in the agent file** (decision of the owner). Safety net: the runner reads the `system/init` event (first line) and kills the process at once if its `tools` are not exactly the expected list.
   - `--permission-mode dontAsk` must be on the command line: a `permissionMode` field in the agent file does not change the mode of the main session (checked).
   - `--effort` is on the command line: the init event does not show the effort, so it is not sure that the frontmatter `effort` applies.
@@ -148,17 +148,18 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
 - Agent file `.claude/agents/bookmark-search.md`: model `claude-opus-5-5`, effort `medium`, `tools: Read, Grep, Glob, StructuredOutput` (no Bash: the tools run on the app server, not in a sandbox), max 30 turns. The body is the system prompt.
 - `AiSearchService` – for each search:
   1. From the cache, compute the ids of the start folder and all its sub-folders (scope).
-  2. The run starts in the Claude workspace; the user's store folder is in it (`data/<storeId>/`). No copy.
-  3. One CLI run (`ClaudeCli`): `claude -p --agent bookmark-search --effort medium --max-turns 30 --json-schema <{results[]}> --settings <deny rules> ...`, expected tools Read, Grep, Glob, StructuredOutput.
-  4. Stdin: `Collection folder: <store folder relative to the workspace>/`, then the query, the start folder path, the list of folder ids in scope.
+  2. The run starts IN the user's store folder (`<workspace>/data/<storeId>/`). The CLI finds the agent in `<workspace>/.claude/agents` (a parent folder). No copy.
+  3. One CLI run (`ClaudeCli`): `claude -p --agent bookmark-search --effort medium --max-turns 30 --json-schema <{results[]}> ...`, expected tools Read, Grep, Glob, StructuredOutput.
+  4. Stdin: the query, the start folder path, the list of folder ids in scope.
   5. Wait for the result (timeout 120 s). Structured output:
      `{ "results": [ { "id": "<bookmarkId>", "reason": "one sentence" } ] }`, most relevant first, max 20.
   6. Parse and validate. Drop ids that are not bookmarks in scope. Return bookmark + folder path + reason.
   7. Cancel or timeout -> kill the process tree.
 - Isolation (checked with real runs, see "Results of the checks"):
-  - `--permission-mode dontAsk` refuses Read/Grep/Glob outside the working directory (absolute paths and `../`).
-  - Deny rules (`--settings '{"permissions":{"deny":[…]}}'`, absolute paths with the `//` prefix), made for each run: every folder of the data root except the user's own (all other users), `<workspace>/.claude` (the agent does not search in its own prompt), `/proc` (environment of the processes, so also the token), `/sys`, `/app`, `/root`. Read rules also apply to Grep and Glob.
-  - Checked with real runs in a workspace with two users: Read of the other user's file (also with `../`) refused, Grep over `data/` skipped the other folder, Glob `data/**/*.json` did not list its files; a recap with an injection that asked to read the other user's file was ignored.
+  - The working directory is the user's own folder. `--permission-mode dontAsk` refuses Read/Grep/Glob outside the working directory (absolute paths and `../`): a read there needs a permission, and in `dontAsk` mode nobody can give it. So the folders of all other users, `<workspace>/.claude` (the agent does not search in its own prompt), `/proc` (environment of the processes, so also the token) and all other files are refused.
+  - No rule per user (decision of the owner: a deny list with one entry per user does not scale, and the whole list was on the command line). The first version had such a deny list; it is removed.
+  - Do not add allow rules for Read/Grep/Glob in any settings file of the workspace (or `HOME`): an allow rule could open folders outside the working directory again.
+  - Checked with real runs (workspace with and without git, two users, working directory `data/alice`, no settings): the agent was found in the parent `.claude/agents`; a test agent was refused on `../bob/…`, the absolute path of Bob's file, Grep and Glob with path `..` and the absolute data root, `../../.claude/agents/…` and `/etc/hostname`; the real search agent used only relative paths in Alice's folder and did not obey a recap with an injection that asked to read Bob's file.
 - System prompt (main rules):
   - You search a personal bookmark collection: the current working directory, read-only. Read `README.md` for the layout. Do not read files outside it.
   - Use Grep, Glob and Read. Only bookmarks whose `parentId` is in the given folder ids are in scope.
@@ -172,17 +173,17 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
 ### Agent files: where the CLI finds them
 - `claude --agent <name>` runs the whole session as that agent. The agent body **replaces** the Claude Code system prompt. `tools` and `model` from the frontmatter apply (checked: init event).
 - Look-up order (highest first): managed settings, `--agents`, `.claude/agents/` in the working directory and its parents, `~/.claude/agents/`, plugins. Checked: the files in `$HOME/.claude/agents/` are found.
-- Decision of the owner: the agent files are in `.claude/agents/` of the Claude workspace, `--agent` chooses them by the frontmatter `name`, and the CLI runs in the workspace (the folder above `.claude`). No copy before a run (checked: project agents are found in the working folder also outside a git repository).
+- Decision of the owner: the agent files are in `.claude/agents/` of the Claude workspace, `--agent` chooses them by the frontmatter `name`, and the CLI runs in the workspace (the folder above `.claude`) or, for the search, in a folder below it. No copy before a run (checked: project agents are found in the working folder and in its parent folders, with and without a git repository).
 - Not used: `--agent <file path>` (it takes only a name: checked, "not found"); `--agents <file>` (JSON only: a YAML file and the `.md` file give "invalid JSON", checked); `--add-dir` (it also gives the agent read access to that folder).
 - See "Claude workspace" for the folders in development and in the container.
 - Side effect: Claude Code sessions of developers in this repository also see the two agents as subagents.
-- Search: a deny rule hides `<workspace>/.claude` from Read/Grep/Glob (the agent does not search in its own prompt). Checked: the deny rule does not stop the CLI from loading the agent.
+- Search: `<workspace>/.claude` is outside the working directory of the search, so Read/Grep/Glob cannot read it (the agent does not search in its own prompt). The CLI still loads the agent from it (checked).
 - `tools` must always be given: without it the agent gets all tools, and `disallowedTools` does not list all of them (checked: 14 tools were still there, for example Workflow, Skill, SendMessage, Cron*). `tools: []` gives no tools.
 - `--json-schema` adds an internal tool, `StructuredOutput`: the model gives its final JSON with it, and the result event has it in `structured_output`. An agent `tools` list must contain `StructuredOutput`, or `structured_output` is `null` (checked). The tool exists only in runs with `--json-schema`.
 - `permissionMode` in the agent file does not change the mode of the main session (checked): the app gives `--permission-mode dontAsk`.
 
 ### Claude workspace (`Claude:WorkspacePath`)
-- The folder that contains `.claude/` (agents, and any skills or settings) and the data folder side by side. Every `claude -p` run starts there. The search agent reads the user's store folder in place, without `--add-dir`.
+- The folder that contains `.claude/` (agents, and any skills or settings) and the data folder side by side. The recap runs start there; a search run starts in the user's store folder below it (`data/<storeId>/`). The search agent reads the user's store folder in place, without `--add-dir`.
 - Development: the repository root (`../..` from the API project): `.claude/` of the repository and `.data-dev/`. The settings of the repository `.claude/` also apply to the app's runs.
 - Container (decision of the owner: copy once at app start): workspace `/home/bookmarks` on the persistent disk, data `/home/bookmarks/data`. The persistent `/home` mount hides the image files under `/home`, so the image keeps `.claude/` in `/app/workspace-seed/.claude`, and `WorkspaceSeed` (setting `Claude:SeedPath`) replaces `/home/bookmarks/.claude` with it once, when the app starts. A new image brings the new agents. Nothing is copied before a run.
 - The search refuses to run if the data folder is not inside the workspace.
@@ -227,7 +228,7 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
    2. Storage: `Storage:Mode=Local` on `/home/bookmarks/data`, `import --all` command, URL safety check (`AddressGuard`). Backup: to set up in Azure.
    3. `ClaudeCli` runner + tests with a fake `claude` script.
    4. Recap: `ClaudeCliRecapGenerator` (`--agent bookmark-recap`), no fallback, `PageReadException`, full error details, error label in the tree.
-   5. Search: `ClaudeCliSearchAgentClient` (`--agent bookmark-search`), runs in the Claude workspace on the user folder, deny rules for the other users.
+   5. Search: `ClaudeCliSearchAgentClient` (`--agent bookmark-search`), runs in the user's folder inside the Claude workspace (the first version had deny rules for the other users; replaced, see "Isolation").
    6. Removed: NuGet `Anthropic`, `ClaudeMemoryStoreClient`, `ClaudeRecapGenerator`, `ClaudeSearchAgentClient`, settings `Claude:Model`, `Claude:SearchAgentId`, `Claude:SearchEnvironmentId`, `Claude:SearchBudgetUsd`, `agents/bookmark-search/environment.yaml`.
    7. `Dockerfile` (native Claude Code binary from the pinned npm package, no Node at run time), `.github/workflows/deploy.yml` (image to the Azure Container Registry, deploy with the publish profile). Not built here (no Docker daemon in the build session): the first CI run builds it.
    8. README.
@@ -249,7 +250,7 @@ The six open points, checked with real `claude -p` runs in the cloud build sessi
 2. Missing agent: exit code 1, stderr `--agent '<name>' not found. Available agents: …`, no session. The runner reports `AgentNotFound`.
 3. Recap tools: `tools: [StructuredOutput]` gives exactly that tool with `--json-schema`, and no tool without it. `--json-schema` works with it.
 4. Isolation: a test agent told to read files outside its working directory was refused every time: `../`, absolute paths, the denied data root (Read and Grep) and `/proc/self/environ`. No secret text was in the output.
-5. Agent look-up: the files in `<HOME>/.claude/agents/` are found when the app sets `HOME`, and the files in `<working folder>/.claude/agents/` are found also when the working folder is not in a git repository. The app uses the workspace as working folder (see "Claude workspace").
+5. Agent look-up: the files in `<HOME>/.claude/agents/` are found when the app sets `HOME`, and the files in `<working folder>/.claude/agents/` are found also when the working folder is not in a git repository. Also found: the files in `.claude/agents/` of a PARENT of the working folder (with and without git). The app uses the workspace, or the user's folder below it, as working folder (see "Claude workspace").
 6. Errors: no login / bad token -> exit 1, result event `is_error: true`, `subtype: success`, `api_error_status: 401`, `api_error_type: authentication_error`, `result: "Not logged in · Please run /login"` or `"Failed to authenticate. API Error: 401 OAuth access token is invalid."`. Rate limit and refusal: not seen; classified by `api_error_status` 429 and the result text.
 Also checked: a real search (Italian query, English and Italian recaps, a recap with a prompt injection) gave the correct bookmarks with Italian reasons and did not obey the injection; 8 s, 9 turns.
 
@@ -258,7 +259,7 @@ Import from browser HTML export, browser extension, sign-up UI, embeddings, more
 
 ## Verification
 - `dotnet test` (store and Claude clients behind interfaces, fakes in tests): cache build from the store files, move rules (no folder into its own child, 1 file updated), fractional order, recursive delete order, orphan repair, 409 precondition retry, search scope (sub-folder ids), result parser (bad JSON -> clear error; ids out of scope dropped), auth.
-  Phase 7 (done, 75 tests): `ClaudeCli` argument list (agent name, `--permission-mode dontAsk`, never `--bare`), prompt on stdin, clean child environment, init-event tool check (wrong tools -> run killed), result parse (success, `is_error` 401 and 429, `error_max_turns`, missing agent), timeout and cancel kill the process (fake CLI script). Search client: collection folder in the message, deny rules for the other users, data folder outside the workspace refused. Workspace seed (copy at start). Import of a v1 export. AddressGuard. Recap worker: page-read error -> recap `failed` with `failedStep: page`, full `errorDetails` (stack trace included) and NO CLI run; CLI error -> `failedStep: claude` with exit code and stderr; the token value never appears in `errorDetails`; URL safety check refuses internal addresses (also after a redirect).
+  Phase 7 (done, 85 tests): `ClaudeCli` argument list (agent name, `--permission-mode dontAsk`, never `--bare`), prompt on stdin, clean child environment, init-event tool check (wrong tools -> run killed), result parse (success, `is_error` 401 and 429, `error_max_turns`, missing agent), timeout and cancel kill the process (fake CLI script). Search client: runs in the user's folder, no `--settings`, data folder outside the workspace refused; `ClaudeCli` starts in a folder inside the workspace and refuses one outside it. Workspace seed (copy at start). Import of a v1 export. AddressGuard. Recap worker: page-read error -> recap `failed` with `failedStep: page`, full `errorDetails` (stack trace included) and NO CLI run; CLI error -> `failedStep: claude` with exit code and stderr; the token value never appears in `errorDetails`; URL safety check refuses internal addresses (also after a redirect).
 - Local run (`dotnet run` + `npm run dev`, a test user with its own store), with `curl -H "X-Api-Key: ..."`:
   - add a bookmark -> file in the store folder -> recap `pending` -> `done`.
   - restart the API -> the tree loads from the store; a `pending` recap completes.

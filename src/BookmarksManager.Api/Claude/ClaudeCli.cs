@@ -18,6 +18,12 @@ public sealed record ClaudeCliRequest
     /// <summary>The tools that the agent file gives. If the session has other tools, the run is stopped.</summary>
     public required IReadOnlyList<string> ExpectedTools { get; init; }
 
+    /// <summary>
+    /// The working directory of the run: the workspace (null) or a folder inside it. The CLI finds the agents in
+    /// <c>.claude/agents</c> of a parent folder. In <c>dontAsk</c> mode the tools cannot read outside this folder.
+    /// </summary>
+    public string? WorkingDirectory { get; init; }
+
     /// <summary>More arguments, for example <c>--effort low</c> or <c>--json-schema …</c>.</summary>
     public IReadOnlyList<string> ExtraArguments { get; init; } = [];
 
@@ -122,7 +128,8 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
         var o = options.Value;
         var token = string.IsNullOrWhiteSpace(o.OAuthToken) ? Environment.GetEnvironmentVariable(TokenVariable) : o.OAuthToken;
         var arguments = BuildArguments(request);
-        var run = new RunInfo(request, o.CliPath, arguments, token, o.WorkspacePath);
+        var workingDirectory = request.WorkingDirectory ?? o.WorkspacePath;
+        var run = new RunInfo(request, o.CliPath, arguments, token, o.WorkspacePath, workingDirectory);
 
         var psi = new ProcessStartInfo(o.CliPath)
         {
@@ -131,7 +138,8 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
-            WorkingDirectory = o.WorkspacePath, // The folder with .claude/: the CLI finds the agents (and skills, settings) there.
+            // The workspace (the folder with .claude/) or a folder inside it: the CLI finds the agents in a parent folder.
+            WorkingDirectory = workingDirectory,
             StandardInputEncoding = new UTF8Encoding(false),
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
@@ -143,6 +151,11 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
         if (!Directory.Exists(agents) || Directory.GetFiles(agents, "*.md", SearchOption.AllDirectories).Length == 0)
             throw new ClaudeCliException(ClaudeCliErrorKind.AgentNotFound,
                 $"No agent files in '{agents}'. Claude:WorkspacePath must be the folder that contains .claude/agents/.", run.Describe());
+        if (!IsInside(workingDirectory, o.WorkspacePath))
+            throw new ClaudeCliException(ClaudeCliErrorKind.Failed,
+                $"The working directory '{workingDirectory}' is not inside the Claude workspace '{o.WorkspacePath}'.", run.Describe());
+        if (!Directory.Exists(workingDirectory))
+            throw new ClaudeCliException(ClaudeCliErrorKind.Failed, $"The working directory '{workingDirectory}' does not exist.", run.Describe());
         return await StartAndWaitAsync(psi, request, run, ct);
     }
 
@@ -327,10 +340,19 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
     private static string? GetString(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
+    /// <summary>True if <paramref name="path"/> is <paramref name="folder"/> or a folder below it.</summary>
+    public static bool IsInside(string path, string folder)
+    {
+        var relative = Path.GetRelativePath(Path.GetFullPath(folder), Path.GetFullPath(path));
+        return relative == "." || (!Path.IsPathRooted(relative) && relative != ".." &&
+                                   !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+                                   !relative.StartsWith("../", StringComparison.Ordinal));
+    }
+
     private static string Shorten(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 
     /// <summary>All the data of one run, for <see cref="ClaudeCliException.Details"/>.</summary>
-    private sealed class RunInfo(ClaudeCliRequest request, string cliPath, IReadOnlyList<string> arguments, string? token, string workspace)
+    private sealed class RunInfo(ClaudeCliRequest request, string cliPath, IReadOnlyList<string> arguments, string? token, string workspace, string workingDirectory)
     {
         private readonly StringBuilder _stdoutTail = new();
 
@@ -357,7 +379,8 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
             sb.AppendLine("Claude Code CLI run");
             sb.AppendLine($"Agent: {Request.Agent}");
             sb.AppendLine($"Command: {cliPath} {string.Join(' ', arguments.Select(Quote))}");
-            sb.AppendLine($"Working directory (workspace): {workspace}");
+            sb.AppendLine($"Workspace: {workspace}");
+            sb.AppendLine($"Working directory: {workingDirectory}");
             sb.AppendLine($"Prompt: {Request.Prompt.Length} characters (stdin)");
             sb.AppendLine($"Token ({TokenVariable}): {(string.IsNullOrWhiteSpace(token) ? "NOT SET" : "set")}");
             sb.AppendLine($"Exit code: {(ExitCode?.ToString() ?? "-")}");

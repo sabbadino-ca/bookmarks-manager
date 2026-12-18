@@ -41,7 +41,7 @@ The API keeps an in-memory cache. Run only **one** App Service instance.
 ## Claude Code
 
 - **Token:** on a computer with a Claude subscription, run `claude setup-token`. The token is valid for about one year: make a new one before it expires. Set it as `CLAUDE_CODE_OAUTH_TOKEN`. Do **not** set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` (the CLI would use them in place of the token).
-- **Workspace:** every `claude` run starts in the Claude workspace (`Claude:WorkspacePath`): the folder that contains `.claude/` (agents, and any skills or settings) and the data folder, side by side. `claude -p --agent <name>` chooses the agent file by the `name` in its frontmatter. The search agent reads the data folder without `--add-dir`, because it is inside the workspace.
+- **Workspace:** every `claude` run starts in the Claude workspace (`Claude:WorkspacePath`): the folder that contains `.claude/` (agents, and any skills or settings) and the data folder, side by side. `claude -p --agent <name>` chooses the agent file by the `name` in its frontmatter. A search run starts in the user's own folder (`data/<id>/`): the CLI finds the agent in the `.claude/agents` of a parent folder, and the agent reads the files without `--add-dir`.
 
   | | Workspace | `.claude/` | Data |
   |---|---|---|---|
@@ -50,7 +50,7 @@ The API keeps an in-memory cache. Run only **one** App Service instance.
 
   The copy at start exists only because the persistent `/home` disk of App Service hides the files that the image puts under `/home` (`Claude:SeedPath`). Note: your own Claude Code sessions in this repository also see the two agents, and the settings in the repository `.claude/` apply to the app's runs in development.
 - **Tools:** the tool list is only in the agent files. The app reads the first event of each run and stops the run if the tools are not exactly the expected ones. `StructuredOutput` is the internal tool of `--json-schema`: keep it in the `tools` list of both agents.
-- **Isolation:** the search message gives the user's folder (`Collection folder: data/<id>/`). Deny rules block the folders of all other users, `.claude`, `/proc` (process environment), `/app`, `/sys` and `/root`, and `--permission-mode dontAsk` refuses reads outside the workspace.
+- **Isolation:** the working directory of a search is the user's own folder. With `--permission-mode dontAsk`, Read, Grep and Glob outside the working directory are refused: the folders of all other users, `.claude`, `/proc` (process environment) and all other files. There is no rule per user, so this works for any number of users.
 - **Errors:** a failed recap shows the error in the tree, and the full details (page data or CLI data, stack trace) in the detail panel. An expired token gives "Claude Code is not logged in, or the token is expired or not valid".
 - **Usage limits:** recaps and searches use the limits of the subscription. On a usage limit, the recap stays pending and is tried again after `Claude:RateLimitRetryMinutes`.
 - **Terms of use:** a subscription token is for the subscriber's own use. Check the terms before other persons use the app.

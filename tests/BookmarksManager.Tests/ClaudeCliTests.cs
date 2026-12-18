@@ -225,6 +225,49 @@ public sealed class ClaudeCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_starts_in_the_given_folder_inside_the_workspace()
+    {
+        if (Skip) return;
+        var cli = NewCli(RecordScript + Init() + "\n" + """echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'""");
+        var folder = Directory.CreateDirectory(Path.Combine(_dir.FullName, "data", "user-1")).FullName;
+
+        await cli.RunAsync(Request() with { WorkingDirectory = folder });
+
+        Assert.Equal(folder, File.ReadAllText(Path.Combine(folder, "pwd.txt")).Trim());
+    }
+
+    [Fact]
+    public async Task Working_directory_outside_the_workspace_is_refused_before_the_cli_starts()
+    {
+        var cli = NewCli("touch started.txt\n");
+        var outside = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "bm-outside-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var ex = await Assert.ThrowsAsync<ClaudeCliException>(() => cli.RunAsync(Request() with { WorkingDirectory = outside }));
+
+            Assert.Contains("not inside the Claude workspace", ex.Message);
+            Assert.False(File.Exists(Path.Combine(outside, "started.txt")));
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("/w", "/w", true)]
+    [InlineData("/w/data/a", "/w", true)]
+    [InlineData("/w/..data", "/w", true)]
+    [InlineData("/w2", "/w", false)]
+    [InlineData("/w/../x", "/w", false)]
+    [InlineData("/", "/w", false)]
+    public void IsInside_compares_full_paths(string path, string folder, bool expected)
+    {
+        if (Skip) return;
+        Assert.Equal(expected, ClaudeCli.IsInside(path, folder));
+    }
+
+    [Fact]
     public async Task Workspace_without_agents_is_reported_before_the_cli_starts()
     {
         var cli = new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = "claude", WorkspacePath = _dir.FullName }), NullLogger<ClaudeCli>.Instance);

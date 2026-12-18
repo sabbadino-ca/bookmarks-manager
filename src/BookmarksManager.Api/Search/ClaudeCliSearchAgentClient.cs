@@ -1,4 +1,3 @@
-using System.Text.Json;
 using BookmarksManager.Api.Claude;
 using BookmarksManager.Api.Storage;
 using Microsoft.Extensions.Options;
@@ -17,10 +16,12 @@ public interface ISearchAgentClient
 }
 
 /// <summary>
-/// Search with <c>claude -p --agent bookmark-search</c> (tools: Read, Grep, Glob). The run starts in the Claude workspace,
-/// which contains <c>.claude/</c> and the data folder: the agent reads the user's store folder in place (no copy, no
-/// <c>--add-dir</c>). Deny rules block the folders of all OTHER users, <c>.claude</c> (its own prompt), <c>/proc</c>
-/// (environment of the processes), <c>/sys</c>, <c>/app</c> and <c>/root</c>.
+/// Search with <c>claude -p --agent bookmark-search</c> (tools: Read, Grep, Glob). The run starts IN the user's store
+/// folder (<c>&lt;workspace&gt;/data/&lt;id&gt;/</c>): the CLI finds the agent in <c>&lt;workspace&gt;/.claude/agents</c> (a parent
+/// folder), and the agent reads the files in place (no copy, no <c>--add-dir</c>). Isolation: with
+/// <c>--permission-mode dontAsk</c>, Read, Grep and Glob outside the working directory need a permission that nobody
+/// can give, so they are refused: the folders of the other users, <c>.claude</c>, <c>/proc</c>, everything else.
+/// No rule per user is necessary.
 /// </summary>
 public sealed class ClaudeCliSearchAgentClient(IClaudeCli cli, IMemoryStoreClient store, IOptions<ClaudeOptions> options, ILogger<ClaudeCliSearchAgentClient> logger)
     : ISearchAgentClient
@@ -44,22 +45,21 @@ public sealed class ClaudeCliSearchAgentClient(IClaudeCli cli, IMemoryStoreClien
 
         var storeDir = Path.GetFullPath(local.StoreDirectory(storeId));
         if (!Directory.Exists(storeDir)) throw new SearchFailedException("The store folder of the user does not exist.");
-        var relative = Path.GetRelativePath(o.WorkspacePath, storeDir).Replace('\\', '/');
-        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+        if (!ClaudeCli.IsInside(storeDir, o.WorkspacePath) || ClaudeCli.IsInside(o.WorkspacePath, storeDir))
             throw new SearchFailedException(
                 $"The data folder '{local.RootPath}' is not inside the Claude workspace '{o.WorkspacePath}'. Put Storage:LocalPath next to the .claude folder.");
 
         var result = await cli.RunAsync(new ClaudeCliRequest
         {
             Agent = o.SearchAgent,
-            Prompt = $"Collection folder: {relative}/\n\n{message}",
+            Prompt = message,
+            WorkingDirectory = storeDir,   // The collection is the working directory: the tools cannot read outside it.
             ExpectedTools = Tools,
             ExtraArguments =
             [
                 "--effort", o.SearchEffort,
                 "--max-turns", o.SearchMaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "--json-schema", Schema,
-                "--settings", DenySettings(local.RootPath, storeDir, o.WorkspacePath),
             ],
             // The search service has its own (shorter) time-out; this one is a safety net.
             Timeout = TimeSpan.FromSeconds(o.SearchTimeoutSeconds + 30),
@@ -71,29 +71,7 @@ public sealed class ClaudeCliSearchAgentClient(IClaudeCli cli, IMemoryStoreClien
         logger.LogInformation("Search session {Session}: {Duration:0.0} s, model {Model}.", result.SessionId, result.Duration.TotalSeconds, result.Model);
         return new SearchAgentAnswer(text, result.SessionId);
     }
-
-    /// <summary>
-    /// <c>--settings</c> JSON with deny rules: the store folders of all other users (every folder in the data root except
-    /// <paramref name="ownStore"/>), the workspace <c>.claude</c> folder, and system folders. Deny rules win over allow rules.
-    /// Absolute paths use the <c>//</c> prefix of Claude Code permission rules.
-    /// </summary>
-    public static string DenySettings(string dataRoot, string ownStore, string workspace)
-    {
-        var own = Path.GetFullPath(ownStore).TrimEnd('/', '\\');
-        var paths = new List<string> { Path.Combine(workspace, ".claude"), "/proc", "/sys", "/app", "/root" };
-        if (Directory.Exists(dataRoot))
-            paths.AddRange(Directory.GetDirectories(dataRoot).Select(Path.GetFullPath).Where(d => !string.Equals(d.TrimEnd('/', '\\'), own, StringComparison.Ordinal)));
-        var deny = paths
-            .Select(p => p.Replace('\\', '/').TrimEnd('/'))
-            .Where(p => p.StartsWith('/'))   // Linux paths (production). Windows: no deny rules.
-            .Distinct(StringComparer.Ordinal)
-            .SelectMany(p => new[] { $"Read(/{p})", $"Read(/{p}/**)" })
-            .ToArray();
-        return "{\"permissions\":{\"deny\":[" + string.Join(",", deny.Select(r => JsonSerializer.Serialize(r, JsonContext.Default.String))) + "]}}";
-    }
 }
 
 public sealed class SearchFailedException(string message) : Exception(message);
 
-[System.Text.Json.Serialization.JsonSerializable(typeof(string))]
-internal sealed partial class JsonContext : System.Text.Json.Serialization.JsonSerializerContext;

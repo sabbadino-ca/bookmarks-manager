@@ -61,7 +61,7 @@ public sealed class ClaudeAgentClientTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_runs_in_the_workspace_on_the_user_folder_and_denies_the_other_users()
+    public async Task Search_runs_in_the_user_folder_with_no_rules_per_user()
     {
         // Workspace: .claude/ and data/ side by side.
         var workspace = _root.FullName;
@@ -75,17 +75,13 @@ public sealed class ClaudeAgentClientTests : IDisposable
         var answer = await client.RunAsync(storeId, "find x", CancellationToken.None);
 
         var request = cli.LastRequest!;
-        Assert.Equal($"Collection folder: data/{storeId}/\n\nfind x", request.Prompt);
+        Assert.Equal(Path.GetFullPath(store.StoreDirectory(storeId)), request.WorkingDirectory);   // The tools cannot read outside it.
+        Assert.Equal("find x", request.Prompt);
         Assert.Equal(["Read", "Grep", "Glob", "StructuredOutput"], request.ExpectedTools);
         Assert.True(request.LogEvents);
+        Assert.DoesNotContain("--settings", request.ExtraArguments);                               // No deny list.
+        Assert.DoesNotContain(request.ExtraArguments, a => a.Contains(other, StringComparison.Ordinal));
         Assert.True(File.Exists(Path.Combine(store.StoreDirectory(storeId), "bookmarks", "b1.json")));   // Read in place: no copy, nothing removed.
-        var settings = request.ExtraArguments[request.ExtraArguments.ToList().IndexOf("--settings") + 1];
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Contains($"Read(/{store.StoreDirectory(other)}/**)", settings);     // The other user.
-            Assert.DoesNotContain($"Read(/{store.StoreDirectory(storeId)}/**)", settings);
-            Assert.Contains($"Read(/{workspace}/.claude/**)", settings);
-        }
         Assert.Equal("""{"results": []}""", answer.Text);
         Assert.Equal("session-1", answer.SessionId);
     }
@@ -101,24 +97,6 @@ public sealed class ClaudeAgentClientTests : IDisposable
         var ex = await Assert.ThrowsAsync<SearchFailedException>(() => client.RunAsync(storeId, "x", CancellationToken.None));
 
         Assert.Contains("not inside the Claude workspace", ex.Message);
-    }
-
-    [Fact]
-    public void Deny_settings_block_other_users_claude_folder_proc_and_app()
-    {
-        var data = Directory.CreateDirectory(Path.Combine(_root.FullName, "data")).FullName;
-        var mine = Directory.CreateDirectory(Path.Combine(data, "mine")).FullName;
-        var theirs = Directory.CreateDirectory(Path.Combine(data, "theirs")).FullName;
-
-        var json = ClaudeCliSearchAgentClient.DenySettings(data, mine, _root.FullName);
-
-        var deny = JsonDocument.Parse(json).RootElement.GetProperty("permissions").GetProperty("deny").EnumerateArray().Select(e => e.GetString()).ToList();
-        if (OperatingSystem.IsWindows()) return;
-        Assert.Contains($"Read(/{theirs}/**)", deny);
-        Assert.DoesNotContain($"Read(/{mine}/**)", deny);
-        Assert.Contains($"Read(/{_root.FullName}/.claude/**)", deny);
-        Assert.Contains("Read(//proc/**)", deny);
-        Assert.Contains("Read(//app/**)", deny);
     }
 
     [Fact]
