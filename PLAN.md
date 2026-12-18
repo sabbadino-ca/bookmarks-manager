@@ -217,9 +217,19 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
    4. Recap: `ClaudeCliRecapGenerator` (`--agent bookmark-recap`), no fallback, `PageReadException`, full error details, error label in the tree.
    5. Search: `ClaudeCliSearchAgentClient` (`--agent bookmark-search`), copy of the user folder, deny rules.
    6. Removed: NuGet `Anthropic`, `ClaudeMemoryStoreClient`, `ClaudeRecapGenerator`, `ClaudeSearchAgentClient`, settings `Claude:Model`, `Claude:SearchAgentId`, `Claude:SearchEnvironmentId`, `Claude:SearchBudgetUsd`, `agents/bookmark-search/environment.yaml`.
-   7. `Dockerfile` (native Claude Code binary from the pinned npm package, no Node at run time), `.github/workflows/deploy.yml` (image to ghcr.io, deploy to Web App for Containers). Not built here (no Docker daemon in the build session): the first CI run builds it.
+   7. `Dockerfile` (native Claude Code binary from the pinned npm package, no Node at run time), `.github/workflows/deploy.yml` (image to the Azure Container Registry, deploy with the publish profile). Not built here (no Docker daemon in the build session): the first CI run builds it.
    8. README.
-   Still to do by the owner: export the v1 data and import it (README: Migration), create the Web App for Containers and its settings, `claude setup-token`.
+   9. Azure resources as code (2026-12-18): `infra/main.bicep` + `infra/deploy.ps1` (see "Azure resources").
+   Still to do by the owner: `claude setup-token`, run `infra/deploy.ps1`, export the v1 data and import it (README: Migration).
+
+### Azure resources (`infra/`)
+Decisions of the owner: region Italy North; Azure Container Registry; GitHub deploys with the publish profile (no Azure login in GitHub); no Key Vault; the Bicep part runs only by hand; no backup for now.
+- `infra/main.bicep` (resource group scope): container registry Basic (admin user on, for the GitHub push), App Service plan Linux B2 with 1 instance, Web App for Containers (system-assigned identity, AcrPull role on the registry, `acrUseManagedIdentityCreds`, Always On, HTTPS only, FTP off, TLS 1.2), basic authentication on for the SCM site only (the publish profile needs it; new Web Apps have it off).
+  Names: `bookmarks-<uniqueString(resource group id)>` (Web App) and `bookmarks<…>` (registry), the same at each run; parameters can change them.
+- App settings: all in the template. Secure parameter `claudeOauthToken`; parameter `users` (array of `{Id, KeyHash, MemoryStoreId}`) becomes `Users__N__*`. A setting added in the portal is removed at the next deploy.
+- `infra/deploy.ps1` (PowerShell 7, `az`): reads the token (environment or prompt) and `infra/users.local.json` (not in git), creates the resource group, keeps the image that runs now (`linuxFxVersion`; first deploy: a placeholder image), deploys with a temporary parameters file (the token is never on a command line), and with `-SetGitHubSecrets` sets the GitHub variables `AZURE_WEBAPP_NAME`, `ACR_LOGIN_SERVER` and secrets `ACR_USERNAME`, `ACR_PASSWORD`, `AZURE_WEBAPP_PUBLISH_PROFILE` with `gh` (secrets through stdin).
+- Why GitHub cannot run the Bicep part: a publish profile only deploys to an existing Web App; it cannot create resources or push to the registry.
+- Checked here: `bicep lint` and `bicep build` (no warnings), `actionlint`, and the script with fake `az` and `gh` (first deploy, second deploy, missing users file). Not run against Azure (no Azure access in the build session).
 
 ### Results of the checks (Claude Code 2.1.352)
 The six open points, checked with real `claude -p` runs in the cloud build session. Those runs used the session's own Claude connection, not the OAuth token; the CLI behavior is the same. The token path was checked with a token that is not valid: the CLI used it (`401 OAuth access token is invalid`).
