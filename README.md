@@ -18,7 +18,7 @@ The design and the decisions are in [PLAN.md](PLAN.md).
 | `src/BookmarksManager.Api` | ASP.NET Core 10 minimal API. Serves the frontend from `wwwroot`. Starts the Claude Code CLI. |
 | `src/BookmarksManager.Web` | React + Vite + Mantine PWA. `npm run build` writes into the API `wwwroot`. |
 | `tests/BookmarksManager.Tests` | xUnit tests (store, tree rules, recap worker, search, CLI runner, HTTP API). |
-| `agents/` | The Claude Code agents: `bookmark-recap.md`, `bookmark-search.md`. |
+| `.claude/agents/` | The Claude Code agents of the app: `bookmark-recap.md`, `bookmark-search.md`. |
 | `Dockerfile` | Container image: .NET runtime + API + frontend + pinned Claude Code + agent files. |
 | `infra/` | Azure resources: `main.bicep` and `deploy.ps1` (run by hand). |
 | `tools/make-icons.mjs` | Makes the PWA PNG icons. |
@@ -41,7 +41,7 @@ The API keeps an in-memory cache. Run only **one** App Service instance.
 ## Claude Code
 
 - **Token:** on a computer with a Claude subscription, run `claude setup-token`. The token is valid for about one year: make a new one before it expires. Set it as `CLAUDE_CODE_OAUTH_TOKEN`. Do **not** set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` (the CLI would use them in place of the token).
-- **Agents:** the CLI finds the agents in `<HOME>/.claude/agents/`. The app starts the CLI with `HOME` = `Claude:CliHome` (container: `/app/claude-home`; empty: the HOME of the app user).
+- **Agents:** the agent files are in the workspace folder `.claude/agents/` (setting `Claude:AgentsPath`). Before each run the app copies them to `<working folder of the run>/.claude/agents/`, where the CLI finds them, and starts `claude -p --agent <name>`: the CLI chooses the file whose frontmatter has that `name`. Nothing to copy by hand. Note: your own Claude Code sessions in this repository also see these two agents.
 - **Tools:** the tool list is only in the agent files. The app reads the first event of each run and stops the run if the tools are not exactly the expected ones. `StructuredOutput` is the internal tool of `--json-schema`: keep it in the `tools` list of both agents.
 - **Isolation:** the search agent works on a copy of the user's folder in a temporary folder. `--permission-mode dontAsk` refuses reads outside it, and deny rules block the data root, `/app` and `/proc`.
 - **Errors:** a failed recap shows the error in the tree, and the full details (page data or CLI data, stack trace) in the detail panel. An expired token gives "Claude Code is not logged in, or the token is expired or not valid".
@@ -52,8 +52,7 @@ The API keeps an in-memory cache. Run only **one** App Service instance.
 
 Requirements: .NET 10 SDK, Node.js 22, Claude Code (logged in, or `CLAUDE_CODE_OAUTH_TOKEN` set).
 
-1. Copy the agents: `mkdir -p ~/.claude/agents && cp agents/*.md ~/.claude/agents/`
-   (Windows: also set `Claude:CliPath` to the full path of `claude.exe`).
+1. Windows only: set `Claude:CliPath` to the full path of `claude.exe` (the app starts the CLI without a shell).
 2. Make a user. In Development, the store folder is `.data-dev/`:
    ```sh
    dotnet run --project src/BookmarksManager.Api -- add-user <id>
