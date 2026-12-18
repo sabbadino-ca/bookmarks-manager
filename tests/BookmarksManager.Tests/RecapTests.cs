@@ -1,5 +1,6 @@
 using BookmarksManager.Api;
 using BookmarksManager.Api.Auth;
+using BookmarksManager.Api.Claude;
 using BookmarksManager.Api.Domain;
 using BookmarksManager.Api.Recaps;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -47,20 +48,55 @@ public class RecapTests
         Assert.Equal("The real title", (await service.FindBookmarkAsync(user, bm.Id))!.Title);
     }
 
-    [Theory]
-    [InlineData(true, RecapSource.WebFetch, new[] { "web_fetch" })]
-    [InlineData(false, RecapSource.Title, new[] { "web_fetch", "title" })]
-    public async Task Unreadable_page_falls_back(bool webFetchWorks, string expectedSource, string[] expectedCalls)
+    [Fact]
+    public async Task Unreadable_page_gives_failed_recap_with_details_and_no_claude_run()
     {
         var (service, _, queue) = TestData.NewService();
         var user = await TestData.NewUserAsync(service);
         var (bm, _) = await service.AddBookmarkAsync(user, "https://a.example", "a", null);
-        var generator = new FakeRecapGenerator { WebFetchWorks = webFetchWorks };
+        var generator = new FakeRecapGenerator();
+        var worker = NewWorker(service, queue, new FakePageFetcher(), generator);
 
-        await NewWorker(service, queue, new FakePageFetcher(), generator).ProcessAsync(new RecapJob(user, bm.Id), CancellationToken.None);
+        var error = await Assert.ThrowsAsync<PageReadException>(() => worker.ProcessAsync(new RecapJob(user, bm.Id), CancellationToken.None));
+        var recap = RecapWorker.FailedRecap(bm.Id, error, DateTimeOffset.UnixEpoch);
 
-        Assert.Equal(expectedCalls, generator.Calls);
-        Assert.Equal(expectedSource, (await service.GetRecapAsync(user, bm.Id))!.Source);
+        Assert.Empty(generator.Calls);                 // No fallback: no Claude run.
+        Assert.Equal("page", recap.FailedStep);
+        Assert.Equal("Page read failed: HTTP 403 Forbidden", recap.Error);
+        Assert.Contains("HTTP status: 403 Forbidden", recap.ErrorDetails);
+        Assert.Contains("--- Exception ---", recap.ErrorDetails);
+        Assert.Contains(nameof(PageReadException), recap.ErrorDetails);
+    }
+
+    [Fact]
+    public async Task Worker_saves_failed_recap_when_claude_fails()
+    {
+        var (service, _, queue) = TestData.NewService();
+        var user = await TestData.NewUserAsync(service);
+        var (bm, _) = await service.AddBookmarkAsync(user, "https://a.example", "a", null);
+        var fetcher = new FakePageFetcher { Page = new PageContent(bm.Url, "A", null, "text", false) };
+        var generator = new FakeRecapGenerator
+        {
+            Error = new ClaudeCliException(ClaudeCliErrorKind.AuthenticationFailed, "Claude Code is not logged in.", "Exit code: 1\napi_error_status: 401"),
+        };
+        var users = new UserDirectory(new StaticOptionsMonitor<List<UserEntry>>([user]));
+        var worker = new RecapWorker(queue, service, fetcher, generator, users, Options.Create(new ClaudeOptions()), TimeProvider.System, NullLogger<RecapWorker>.Instance);
+
+        using var cts = new CancellationTokenSource();
+        await worker.StartAsync(cts.Token);       // Enqueues the pending recap of the new bookmark.
+        RecapDoc? recap = null;
+        for (var i = 0; i < 300 && recap?.Status != RecapStatus.Failed; i++)
+        {
+            await Task.Delay(10);
+            recap = await service.GetRecapAsync(user, bm.Id);
+        }
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Equal(RecapStatus.Failed, recap!.Status);
+        Assert.Equal("claude", recap.FailedStep);
+        Assert.Equal("Claude Code is not logged in.", recap.Error);
+        Assert.Contains("api_error_status: 401", recap.ErrorDetails);
+        Assert.Equal("Claude Code is not logged in.", (await service.GetTreeAsync(user)).Bookmarks.Single().RecapError);
     }
 
     [Fact]
@@ -92,7 +128,7 @@ public class RecapTests
     [Fact]
     public void Recap_json_is_parsed_and_tags_are_normalized()
     {
-        var r = ClaudeRecapGenerator.ParseJson("""{"summary": " A page. ", "tags": ["CSharp", "csharp", " Web "], "language": "en"}""", RecapSource.Page, "m", false);
+        var r = ClaudeCliRecapGenerator.ParseJson("""{"summary": " A page. ", "tags": ["CSharp", "csharp", " Web "], "language": "en"}""", RecapSource.Page, "m", false);
 
         Assert.Equal("A page.", r.Summary);
         Assert.Equal(["csharp", "web"], r.Tags);
@@ -101,7 +137,7 @@ public class RecapTests
     [Fact]
     public void Empty_recap_is_an_error()
     {
-        Assert.Throws<RecapFailedException>(() => ClaudeRecapGenerator.ParseJson("""{"summary": "", "tags": [], "language": "en"}""", RecapSource.Page, "m", false));
+        Assert.Throws<RecapFailedException>(() => ClaudeCliRecapGenerator.ParseJson("""{"summary": "", "tags": [], "language": "en"}""", RecapSource.Page, "m", false));
     }
 
     [Fact]
@@ -112,6 +148,7 @@ public class RecapTests
         var recap = RecapWorker.FailedRecap("bm1", error, DateTimeOffset.UnixEpoch);
 
         Assert.Equal(RecapStatus.Failed, recap.Status);
+        Assert.Equal("other", recap.FailedStep);
         Assert.Equal("Outer failure.", recap.Error);
         Assert.Equal(error.ToString(), recap.ErrorDetails);
         Assert.Contains(nameof(ThrowWithInner), recap.ErrorDetails);   // stack trace
@@ -121,7 +158,7 @@ public class RecapTests
     [Fact]
     public void Failed_recap_details_are_cut_when_too_long()
     {
-        var recap = RecapWorker.FailedRecap("bm1", new InvalidOperationException(new string('x', 100_000)), DateTimeOffset.UnixEpoch);
+        var recap = RecapWorker.FailedRecap("bm1", new InvalidOperationException(new string('x', 200_000)), DateTimeOffset.UnixEpoch);
 
         Assert.True(recap.ErrorDetails!.Length <= RecapWorker.MaxErrorDetailsLength + 20);
         Assert.EndsWith("(cut)", recap.ErrorDetails);

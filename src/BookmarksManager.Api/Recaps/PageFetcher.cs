@@ -6,10 +6,17 @@ namespace BookmarksManager.Api.Recaps;
 /// <summary>Main text of a web page, ready for the recap.</summary>
 public sealed record PageContent(string Url, string? Title, string? Description, string Text, bool Truncated);
 
+/// <summary>The page could not be read. <see cref="Details"/> has the URL, HTTP status, content type, sizes and the reason.</summary>
+public sealed class PageReadException(string message, string details, Exception? inner = null) : Exception(message, inner), IDetailedError
+{
+    public string FailedStep => "page";
+    public string Details { get; } = details;
+}
+
 public interface IPageFetcher
 {
-    /// <summary>Returns the page content, or null when the page cannot be read (HTTP error, login wall, too little text).</summary>
-    Task<PageContent?> FetchAsync(string url, CancellationToken ct = default);
+    /// <exception cref="PageReadException">The page cannot be read (HTTP error, login wall, too little text, internal address, …).</exception>
+    Task<PageContent> FetchAsync(string url, CancellationToken ct = default);
 }
 
 /// <summary>Downloads a page and extracts the main text with SmartReader (port of Mozilla Readability).</summary>
@@ -19,37 +26,76 @@ public sealed class PageFetcher(HttpClient http, ILogger<PageFetcher> logger) : 
     public const int MaxTextChars = 100_000;
     public const int MinTextChars = 200;
 
-    public async Task<PageContent?> FetchAsync(string url, CancellationToken ct = default)
+    public async Task<PageContent> FetchAsync(string url, CancellationToken ct = default)
     {
+        var details = new StringBuilder();
+        details.AppendLine("Page download");
+        details.AppendLine($"URL: {url}");
+        details.AppendLine($"Timeout: {http.Timeout.TotalSeconds:0} s, max size: {MaxBytes / 1024} KB, min text: {MinTextChars} characters");
+
+        PageReadException Fail(string reason, Exception? inner = null)
+        {
+            details.AppendLine($"Reason: {reason}");
+            logger.LogInformation("Page {Url}: {Reason}", url, reason);
+            return new PageReadException($"Page read failed: {reason}", details.ToString(), inner);
+        }
+
+        HttpResponseMessage response;
         try
         {
-            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!response.IsSuccessStatusCode)
-            {
-                logger.LogInformation("Page {Url}: HTTP {Status}.", url, (int)response.StatusCode);
-                return null;
-            }
-            var mediaType = response.Content.Headers.ContentType?.MediaType ?? "text/html";
-            if (!mediaType.Contains("html", StringComparison.OrdinalIgnoreCase) && !mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase))
-            {
-                logger.LogInformation("Page {Url}: content type {Type} is not supported.", url, mediaType);
-                return null;
-            }
-
-            var html = await ReadLimitedAsync(response, ct);
-            var finalUrl = response.RequestMessage?.RequestUri?.ToString() ?? url;
-            return Extract(finalUrl, html, mediaType);
+            response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (HttpRequestException ex)
         {
-            if (ct.IsCancellationRequested) throw;
-            logger.LogInformation("Page {Url}: download failed ({Error}).", url, ex.Message);
-            return null;
+            var root = ex.InnerException is BlockedAddressException blocked ? blocked.Message : ex.Message;
+            throw Fail(root, ex);
+        }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw Fail($"no answer in {http.Timeout.TotalSeconds:0} s", ex);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UriFormatException)
+        {
+            throw Fail(ex.Message, ex);
+        }
+
+        using (response)
+        {
+            var finalUrl = response.RequestMessage?.RequestUri?.ToString() ?? url;
+            var mediaType = response.Content.Headers.ContentType?.MediaType ?? "text/html";
+            details.AppendLine($"Final URL: {finalUrl}");
+            details.AppendLine($"HTTP status: {(int)response.StatusCode} {response.ReasonPhrase}");
+            details.AppendLine($"Content type: {response.Content.Headers.ContentType?.ToString() ?? "(none)"}");
+            if (!response.IsSuccessStatusCode)
+                throw Fail($"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+            if (!mediaType.Contains("html", StringComparison.OrdinalIgnoreCase) && !mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase))
+                throw Fail($"content type '{mediaType}' is not supported (only HTML and text)");
+
+            string html;
+            int bytes;
+            try
+            {
+                (html, bytes) = await ReadLimitedAsync(response, ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+            {
+                throw Fail($"download stopped: {ex.Message}", ex);
+            }
+            details.AppendLine($"Size: {bytes} bytes{(bytes >= MaxBytes ? " (cut at the max size)" : "")}");
+
+            var page = Extract(finalUrl, html, mediaType, out var textLength);
+            details.AppendLine($"Extracted text: {textLength} characters");
+            if (page is null)
+                throw Fail($"the page has too little text ({textLength} characters, minimum {MinTextChars}): login page, JavaScript-only page, or empty page");
+            return page;
         }
     }
 
     /// <summary>Extracts title, description and main text. Returns null if the text is too short to make a recap.</summary>
-    public static PageContent? Extract(string url, string html, string mediaType = "text/html")
+    public static PageContent? Extract(string url, string html, string mediaType = "text/html") => Extract(url, html, mediaType, out _);
+
+    /// <summary>Same as <see cref="Extract(string,string,string)"/>; <paramref name="textLength"/> is the length of the extracted text.</summary>
+    public static PageContent? Extract(string url, string html, string mediaType, out int textLength)
     {
         string? title = null, description = null, text;
         if (mediaType.Contains("html", StringComparison.OrdinalIgnoreCase))
@@ -65,13 +111,14 @@ public sealed class PageFetcher(HttpClient http, ILogger<PageFetcher> logger) : 
         }
 
         text = Normalize(text ?? "");
+        textLength = text.Length;
         if (text.Length < MinTextChars) return null;
         var truncated = text.Length > MaxTextChars;
         if (truncated) text = text[..MaxTextChars];
         return new PageContent(url, title, description, text, truncated);
     }
 
-    private static async Task<string> ReadLimitedAsync(HttpResponseMessage response, CancellationToken ct)
+    private static async Task<(string Text, int Bytes)> ReadLimitedAsync(HttpResponseMessage response, CancellationToken ct)
     {
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         var buffer = new byte[MaxBytes];
@@ -83,7 +130,7 @@ public sealed class PageFetcher(HttpClient http, ILogger<PageFetcher> logger) : 
         Encoding encoding;
         try { encoding = charset is null ? Encoding.UTF8 : Encoding.GetEncoding(charset); }
         catch (ArgumentException) { encoding = Encoding.UTF8; }
-        return encoding.GetString(buffer, 0, total);
+        return (encoding.GetString(buffer, 0, total), total);
     }
 
     private static string Normalize(string text)

@@ -349,7 +349,8 @@ public sealed class BookmarkService(
             await PutAsync(user, data, StorePaths.Folder(inbox.Id), Json.Serialize(inbox), ct);
             data.Folders[inbox.Id] = inbox;
         }
-        if (!data.Files.ContainsKey(StorePaths.Readme))
+        // Missing or old README (the search agent reads it): write the current text.
+        if (!data.Files.TryGetValue(StorePaths.Readme, out var readme) || readme.Sha256 != InMemoryStoreClient.Sha256(StoreReadme.Text))
             await PutAsync(user, data, StorePaths.Readme, StoreReadme.Text, ct);
 
         // Folders whose parent does not exist, or that are in a cycle -> top level.
@@ -387,7 +388,7 @@ public sealed class BookmarkService(
 
 public sealed record TreeFolderDto(string Id, string? ParentId, string Title, double Order);
 
-public sealed record TreeBookmarkDto(string Id, string ParentId, string Title, string Url, double Order, string? RecapStatus, string? RecapSource);
+public sealed record TreeBookmarkDto(string Id, string ParentId, string Title, string Url, double Order, string? RecapStatus, string? RecapSource, string? RecapError);
 
 public sealed record TreeDto(IReadOnlyList<TreeFolderDto> Folders, IReadOnlyList<TreeBookmarkDto> Bookmarks)
 {
@@ -396,7 +397,8 @@ public sealed record TreeDto(IReadOnlyList<TreeFolderDto> Folders, IReadOnlyList
         data.Bookmarks.Values.OrderBy(b => b.Order).Select(b =>
         {
             var recap = data.Recaps.GetValueOrDefault(b.Id);
-            return new TreeBookmarkDto(b.Id, b.ParentId, b.Title, b.Url, b.Order, recap?.Status, recap?.Source);
+            return new TreeBookmarkDto(b.Id, b.ParentId, b.Title, b.Url, b.Order, recap?.Status, recap?.Source,
+                recap?.Status == Domain.RecapStatus.Failed ? recap.Error : null);
         }).ToList());
 }
 

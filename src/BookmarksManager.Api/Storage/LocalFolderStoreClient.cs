@@ -3,17 +3,31 @@ using System.Text;
 namespace BookmarksManager.Api.Storage;
 
 /// <summary>
-/// Memory store kept in a local folder (one sub-folder per store, same paths as in the memory store).
-/// For local development without Anthropic access. Not for production.
+/// The store of the app: one sub-folder per user under <see cref="RootPath"/> (production: <c>/home/data</c>, the
+/// persistent App Service disk). Same paths as the v1 memory stores. Atomic writes (temp file + rename) and a SHA-256
+/// check before each update. The search agent reads a copy of the user's folder.
 /// </summary>
 public sealed class LocalFolderStoreClient(string rootPath) : IMemoryStoreClient
 {
     private readonly SemaphoreSlim _lock = new(1, 1);
 
+    public string RootPath { get; } = Path.GetFullPath(rootPath);
+
+    /// <summary>Full path of the folder of a store.</summary>
+    public string StoreDirectory(string storeId) => StoreDir(storeId);
+
+    /// <summary>Creates the folder of a store with a given id (used by the import of a v1 export). Returns true if it is new or empty.</summary>
+    public bool EnsureStore(string storeId)
+    {
+        var dir = StoreDir(storeId);
+        Directory.CreateDirectory(dir);
+        return !Directory.EnumerateFileSystemEntries(dir).Any();
+    }
+
     public Task<string> CreateStoreAsync(string name, string description, CancellationToken ct = default)
     {
         var id = "local_" + Guid.NewGuid().ToString("N")[..12];
-        Directory.CreateDirectory(Path.Combine(rootPath, id));
+        Directory.CreateDirectory(Path.Combine(RootPath, id));
         return Task.FromResult(id);
     }
 
@@ -82,7 +96,7 @@ public sealed class LocalFolderStoreClient(string rootPath) : IMemoryStoreClient
     {
         if (storeId.Contains('/') || storeId.Contains('\\') || storeId.Contains(".."))
             throw new ArgumentException("Invalid store id.", nameof(storeId));
-        return Path.Combine(rootPath, storeId);
+        return Path.Combine(RootPath, storeId);
     }
 
     private string FilePath(string storeId, string path)

@@ -1,7 +1,7 @@
 using System.Net;
-using Anthropic;
 using BookmarksManager.Api;
 using BookmarksManager.Api.Auth;
+using BookmarksManager.Api.Claude;
 using BookmarksManager.Api.Cli;
 using BookmarksManager.Api.Domain;
 using BookmarksManager.Api.Endpoints;
@@ -21,18 +21,20 @@ builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection("Sto
 builder.Services.Configure<ClaudeOptions>(builder.Configuration.GetSection("Claude"));
 
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton(_ => new AnthropicClient()); // ANTHROPIC_API_KEY, or the `ant auth login` profile.
 builder.Services.AddSingleton<IMemoryStoreClient>(sp =>
 {
     var storage = sp.GetRequiredService<IOptions<StorageOptions>>().Value;
     return storage.Mode switch
     {
-        "Claude" => new ClaudeMemoryStoreClient(sp.GetRequiredService<AnthropicClient>()),
         "Local" => new LocalFolderStoreClient(Path.GetFullPath(storage.LocalPath, sp.GetRequiredService<IWebHostEnvironment>().ContentRootPath)),
         "InMemory" => new InMemoryStoreClient(),
-        _ => throw new InvalidOperationException($"Unknown Storage:Mode '{storage.Mode}'. Use Claude, Local or InMemory."),
+        "Claude" => throw new InvalidOperationException(
+            "Storage:Mode 'Claude' (memory stores) is no longer supported: the app has no Anthropic API key. Use Local, and import the v1 export (README: Migration)."),
+        _ => throw new InvalidOperationException($"Unknown Storage:Mode '{storage.Mode}'. Use Local or InMemory."),
     };
 });
+// Claude Code headless (claude -p --agent ...), authenticated with CLAUDE_CODE_OAUTH_TOKEN.
+builder.Services.AddSingleton<IClaudeCli, ClaudeCli>();
 builder.Services.AddSingleton<UserDirectory>();
 builder.Services.AddSingleton<RecapQueue>();
 builder.Services.AddSingleton<BookmarkService>();
@@ -48,12 +50,14 @@ builder.Services.AddHttpClient<IPageFetcher, PageFetcher>(http =>
     AllowAutoRedirect = true,
     MaxAutomaticRedirections = 5,
     AutomaticDecompression = DecompressionMethods.All,
+    UseProxy = false,                            // The address check below must see the real target.
+    ConnectCallback = AddressGuard.ConnectAsync, // No downloads from internal addresses (also after a redirect).
 });
-builder.Services.AddSingleton<IRecapGenerator, ClaudeRecapGenerator>();
+builder.Services.AddSingleton<IRecapGenerator, ClaudeCliRecapGenerator>();
 if (builder.Configuration.GetValue("Recaps:Enabled", true))
     builder.Services.AddHostedService<RecapWorker>();
 
-builder.Services.AddSingleton<ISearchAgentClient, ClaudeSearchAgentClient>();
+builder.Services.AddSingleton<ISearchAgentClient, ClaudeCliSearchAgentClient>();
 builder.Services.AddSingleton<AiSearchService>();
 
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);

@@ -1,5 +1,5 @@
-using Anthropic.Exceptions;
 using BookmarksManager.Api.Auth;
+using BookmarksManager.Api.Claude;
 using BookmarksManager.Api.Domain;
 using BookmarksManager.Api.Search;
 
@@ -81,7 +81,7 @@ public static class ApiEndpoints
         });
     }
 
-    /// <summary>Maps domain and Anthropic errors to JSON problem responses.</summary>
+    /// <summary>Maps domain and Claude Code errors to JSON problem responses.</summary>
     public static IApplicationBuilder UseApiErrors(this IApplicationBuilder app) => app.Use(async (context, next) =>
     {
         try
@@ -92,10 +92,10 @@ public static class ApiEndpoints
         {
             await WriteProblem(context, ex.StatusCode, ex.Message);
         }
-        catch (AnthropicException ex) when (!context.Response.HasStarted)
+        catch (ClaudeCliException ex) when (!context.Response.HasStarted)
         {
-            context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Api").LogError(ex, "Anthropic API error.");
-            await WriteProblem(context, StatusCodes.Status502BadGateway, "The storage or AI service returned an error. Try again later.");
+            context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Api").LogError(ex, "Claude Code error. {Details}", ex.Details);
+            await WriteProblem(context, StatusCodes.Status502BadGateway, ex.Message);
         }
     });
 

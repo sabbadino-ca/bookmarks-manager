@@ -1,4 +1,5 @@
 using BookmarksManager.Api.Auth;
+using BookmarksManager.Api.Claude;
 using BookmarksManager.Api.Domain;
 using Microsoft.Extensions.Options;
 
@@ -54,6 +55,14 @@ public sealed class RecapWorker(
                 {
                     await ProcessAsync(job, ct);
                 }
+                catch (ClaudeCliException ex) when (ex.Kind == ClaudeCliErrorKind.RateLimited && !ct.IsCancellationRequested)
+                {
+                    // Temporary: the recap stays pending and is tried again later.
+                    var wait = TimeSpan.FromMinutes(Math.Max(1, options.Value.RateLimitRetryMinutes));
+                    logger.LogWarning("Recap of bookmark {Bookmark}: {Error} Next try in {Minutes} minutes.", job.BookmarkId, ex.Message, wait.TotalMinutes);
+                    await Task.Delay(wait, time, ct);
+                    queue.Enqueue(job);
+                }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     logger.LogError(ex, "Recap of bookmark {Bookmark} (user {User}) failed.", job.BookmarkId, job.User.Id);
@@ -72,21 +81,13 @@ public sealed class RecapWorker(
         var bookmark = await bookmarks.FindBookmarkAsync(job.User, job.BookmarkId, ct);
         if (bookmark is null) return; // Deleted in the meantime.
 
-        RecapResult result;
+        // No fallback: if the page cannot be read, FetchAsync throws and the recap is saved as failed with all the details.
         var page = await fetcher.FetchAsync(bookmark.Url, ct);
-        if (page is not null)
-        {
-            result = await generator.FromPageAsync(page, ct);
+        var result = await generator.FromPageAsync(page, ct);
 
-            // Saved without a title (the default is the host name): use the title of the page.
-            if (!string.IsNullOrWhiteSpace(page.Title) && Uri.TryCreate(bookmark.Url, UriKind.Absolute, out var uri) && bookmark.Title == uri.Host)
-                await bookmarks.UpdateNodeAsync(job.User, bookmark.Id, page.Title, null, ct);
-        }
-        else
-        {
-            result = await generator.FromWebFetchAsync(bookmark.Url, bookmark.Title, ct)
-                     ?? await generator.FromTitleAsync(bookmark.Url, bookmark.Title, ct);
-        }
+        // Saved without a title (the default is the host name): use the title of the page.
+        if (!string.IsNullOrWhiteSpace(page.Title) && Uri.TryCreate(bookmark.Url, UriKind.Absolute, out var uri) && bookmark.Title == uri.Host)
+            await bookmarks.UpdateNodeAsync(job.User, bookmark.Id, page.Title, null, ct);
 
         await bookmarks.SaveRecapAsync(job.User, new RecapDoc
         {
@@ -103,8 +104,8 @@ public sealed class RecapWorker(
         logger.LogInformation("Recap of bookmark {Bookmark} done (source: {Source}).", bookmark.Id, result.Source);
     }
 
-    /// <summary>Max length of <see cref="RecapDoc.ErrorDetails"/> (a memory store file must stay below 100 KB).</summary>
-    public const int MaxErrorDetailsLength = 32_000;
+    /// <summary>Max length of <see cref="RecapDoc.ErrorDetails"/>.</summary>
+    public const int MaxErrorDetailsLength = 64_000;
 
     private async Task SaveFailedAsync(RecapJob job, Exception error, CancellationToken ct)
     {
@@ -118,10 +119,16 @@ public sealed class RecapWorker(
         }
     }
 
-    /// <summary>The recap of a failed job: the message, and the full exception with its stack trace.</summary>
+    /// <summary>
+    /// The recap of a failed job: the message, the failed step, and the full details: the data of the failure
+    /// (URL, HTTP status, CLI arguments, exit code, stderr, …) and the full exception with its stack trace.
+    /// </summary>
     public static RecapDoc FailedRecap(string bookmarkId, Exception error, DateTimeOffset now)
     {
-        var details = error.ToString();
+        var detailed = error as IDetailedError;
+        var details = detailed is { Details.Length: > 0 }
+            ? $"{detailed.Details.TrimEnd()}\n\n--- Exception ---\n{error}"
+            : error.ToString();
         if (details.Length > MaxErrorDetailsLength)
             details = details[..MaxErrorDetailsLength] + "\n… (cut)";
         return new RecapDoc
@@ -129,6 +136,7 @@ public sealed class RecapWorker(
             BookmarkId = bookmarkId,
             Status = RecapStatus.Failed,
             Error = error.Message,
+            FailedStep = detailed?.FailedStep ?? "other",
             ErrorDetails = details,
             UpdatedAt = now,
         };

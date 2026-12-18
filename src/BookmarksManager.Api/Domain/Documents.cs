@@ -52,6 +52,9 @@ public sealed record RecapDoc
     public bool Truncated { get; init; }
     public string? Error { get; init; }
 
+    /// <summary>The step that failed: <c>page</c>, <c>claude</c> or <c>other</c>.</summary>
+    public string? FailedStep { get; init; }
+
     /// <summary>Full exception of a failed recap (<c>Exception.ToString()</c>: type, message, stack trace, inner exceptions).</summary>
     public string? ErrorDetails { get; init; }
 

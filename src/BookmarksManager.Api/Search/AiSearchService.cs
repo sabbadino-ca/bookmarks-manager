@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using BookmarksManager.Api.Claude;
 using BookmarksManager.Api.Domain;
 using Microsoft.Extensions.Options;
 
@@ -10,7 +11,7 @@ public sealed record SearchHit(string Id, string Title, string Url, string Folde
 
 public sealed record SearchResponse(string SearchId, string? SessionId, IReadOnlyList<SearchHit> Results);
 
-/// <summary>AI search: a Managed Agents session with bash searches the user's memory store (read-only).</summary>
+/// <summary>AI search: a Claude Code agent (Read, Grep, Glob) searches a copy of the user's store folder.</summary>
 public sealed class AiSearchService(
     BookmarkService bookmarks,
     ISearchAgentClient agent,
@@ -24,7 +25,6 @@ public sealed class AiSearchService(
     {
         public string UserId { get; } = userId;
         public CancellationTokenSource Cts { get; } = cts;
-        public volatile string? SessionId;
     }
 
     private readonly ConcurrentDictionary<string, Running> _running = new(StringComparer.Ordinal);
@@ -34,7 +34,7 @@ public sealed class AiSearchService(
         query = (query ?? "").Trim();
         if (query.Length == 0) throw new DomainException(400, "The search text is required.");
         if (query.Length > MaxQueryLength) throw new DomainException(400, $"The search text is too long (max {MaxQueryLength} characters).");
-        if (!agent.IsConfigured) throw new DomainException(503, "The AI search is not configured (Claude:SearchAgentId / Claude:SearchEnvironmentId).");
+        if (!agent.IsConfigured) throw new DomainException(503, "The AI search needs Storage:Mode=Local (the agent reads the store files).");
 
         searchId = string.IsNullOrWhiteSpace(searchId) ? Guid.NewGuid().ToString("N") : searchId.Trim();
         var (scope, message) = await bookmarks.ReadAsync(user, data =>
@@ -50,9 +50,8 @@ public sealed class AiSearchService(
 
         try
         {
-            var title = $"Search: {Shorten(query, 60)}";
-            var answer = await agent.RunAsync(user.MemoryStoreId, title, message, id => running.SessionId = id, linked.Token);
-            var parsed = SearchResultParser.Parse(answer);
+            var answer = await agent.RunAsync(user.MemoryStoreId, message, linked.Token);
+            var parsed = SearchResultParser.Parse(answer.Text);
 
             var hits = await bookmarks.ReadAsync(user, data => parsed
                 .Where(r => data.Bookmarks.TryGetValue(r.Id, out var b) && scope.Contains(b.ParentId))
@@ -67,12 +66,11 @@ public sealed class AiSearchService(
 
             var dropped = parsed.Count - hits.Count;
             if (dropped > 0) logger.LogWarning("Search {Search}: {Count} results were not valid bookmarks in scope and were dropped.", searchId, dropped);
-            return new SearchResponse(searchId, running.SessionId, hits);
+            return new SearchResponse(searchId, answer.SessionId, hits);
         }
         catch (OperationCanceledException)
         {
-            // Cancel button, time-out, or the client closed the request: stop the agent too.
-            if (running.SessionId is { } sessionId) await agent.InterruptAsync(sessionId, CancellationToken.None);
+            // Cancel button, time-out, or the client closed the request: the CLI process is already killed.
             if (ct.IsCancellationRequested) throw;
             if (timeout.IsCancellationRequested) throw new DomainException(504, "The search took too long and was stopped.");
             throw new DomainException(499, "The search was cancelled.");
@@ -80,6 +78,16 @@ public sealed class AiSearchService(
         catch (SearchFailedException ex)
         {
             throw new DomainException(502, ex.Message);
+        }
+        catch (ClaudeCliException ex)
+        {
+            logger.LogError(ex, "Search {Search} failed. {Details}", searchId, ex.Details);
+            throw ex.Kind switch
+            {
+                ClaudeCliErrorKind.AuthenticationFailed or ClaudeCliErrorKind.RateLimited => new DomainException(503, ex.Message),
+                ClaudeCliErrorKind.Timeout => new DomainException(504, "The search took too long and was stopped."),
+                _ => new DomainException(502, ex.Message),
+            };
         }
         finally
         {
@@ -113,8 +121,6 @@ public sealed class AiSearchService(
         }
         return sb.ToString();
     }
-
-    private static string Shorten(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 }
 
 public sealed record ParsedResult(string Id, string Reason);

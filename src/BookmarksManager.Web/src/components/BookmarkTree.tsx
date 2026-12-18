@@ -76,6 +76,10 @@ function Row({ node, style, dragHandle, actions }: NodeRendererProps<ViewNode> &
         background: node.isSelected ? 'var(--mantine-color-blue-light)' : node.willReceiveDrop ? 'var(--mantine-color-gray-light)' : undefined,
         cursor: 'pointer',
         paddingRight: 4,
+        // The library gives the row container min-width: max-content. Without this, a long title or recap error
+        // makes the row wider than the panel (no ellipsis, menu out of view).
+        width: '100%',
+        contain: 'inline-size',
       }}
       gap={6}
       wrap="nowrap"
@@ -97,8 +101,17 @@ function Row({ node, style, dragHandle, actions }: NodeRendererProps<ViewNode> &
 
 function RecapIndicator({ node }: { node: ViewNode }) {
   if (node.recapStatus === 'pending') return <Tooltip label="AI recap in progress"><Loader size={12} /></Tooltip>
-  if (node.recapStatus === 'failed')
-    return <Tooltip label="AI recap failed"><IconAlertTriangle size={14} color="var(--mantine-color-red-6)" /></Tooltip>
+  if (node.recapStatus === 'failed') {
+    const text = node.recapError ? `Recap failed: ${node.recapError}` : 'Recap failed'
+    return (
+      <Tooltip label={text} multiline maw={360} withinPortal>
+        <Group gap={4} wrap="nowrap" style={{ flexShrink: 1, minWidth: 0, maxWidth: '45%' }}>
+          <IconAlertTriangle size={14} color="var(--mantine-color-red-6)" style={{ flexShrink: 0 }} />
+          <Text size="xs" c="red.6" truncate="end">{text}</Text>
+        </Group>
+      </Tooltip>
+    )
+  }
   if (node.recapSource === 'title')
     return <Tooltip label="Low-confidence recap (from title only)"><IconAlertTriangle size={14} color="var(--mantine-color-yellow-6)" /></Tooltip>
   return null

@@ -12,14 +12,14 @@ export type RecapSource = 'page' | 'web_fetch' | 'title'
 export interface TreeFolder { id: string; parentId: string | null; title: string; order: number }
 export interface TreeBookmark {
   id: string; parentId: string; title: string; url: string; order: number
-  recapStatus: RecapStatus | null; recapSource: RecapSource | null
+  recapStatus: RecapStatus | null; recapSource: RecapSource | null; recapError: string | null
 }
 export interface Tree { folders: TreeFolder[]; bookmarks: TreeBookmark[] }
 
 export interface Recap {
   bookmarkId: string; status: RecapStatus; summary: string | null; tags: string[]
   language: string | null; source: RecapSource | null; truncated: boolean; error: string | null
-  errorDetails: string | null
+  failedStep: 'page' | 'claude' | 'other' | null; errorDetails: string | null
   model: string | null; updatedAt: string
 }
 

@@ -12,6 +12,7 @@ export interface ViewNode {
   url?: string
   recapStatus?: TreeBookmark['recapStatus']
   recapSource?: TreeBookmark['recapSource']
+  recapError?: TreeBookmark['recapError']
   children?: ViewNode[]
 }
 
@@ -22,7 +23,7 @@ export function buildViewTree(tree: Tree): ViewNode[] {
   for (const b of tree.bookmarks)
     add({
       id: b.id, name: b.title, kind: 'bookmark', parentId: b.parentId, order: b.order, url: b.url,
-      recapStatus: b.recapStatus, recapSource: b.recapSource,
+      recapStatus: b.recapStatus, recapSource: b.recapSource, recapError: b.recapError,
     })
   const sorted = (parentId: string | null): ViewNode[] =>
     (byParent.get(parentId) ?? [])

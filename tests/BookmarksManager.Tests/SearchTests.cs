@@ -87,7 +87,7 @@ public class SearchTests
     }
 
     [Fact]
-    public async Task Cancel_stops_search_and_interrupts_session()
+    public async Task Cancel_stops_search_and_the_agent_run()
     {
         var (service, _, _) = TestData.NewService();
         var user = await TestData.NewUserAsync(service);
@@ -102,7 +102,7 @@ public class SearchTests
 
         var ex = await Assert.ThrowsAsync<DomainException>(() => running);
         Assert.Equal(499, ex.StatusCode);
-        Assert.Equal(["sesn_test"], agent.Interrupted);
+        Assert.True(agent.WasCancelled);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

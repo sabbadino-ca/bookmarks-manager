@@ -1,4 +1,5 @@
 using BookmarksManager.Api;
+using BookmarksManager.Api.Claude;
 using BookmarksManager.Api.Domain;
 using BookmarksManager.Api.Recaps;
 using BookmarksManager.Api.Search;
@@ -61,51 +62,63 @@ public sealed class FakeSearchAgent : ISearchAgentClient
     public Func<string, string> Answer { get; set; } = _ => """{"results": []}""";
     public string? LastMessage { get; private set; }
     public string? LastStoreId { get; private set; }
-    public List<string> Interrupted { get; } = [];
+    public bool WasCancelled { get; private set; }
     public TaskCompletionSource? Block { get; set; }
 
-    public async Task<string> RunAsync(string memoryStoreId, string title, string message, Action<string> onSessionCreated, CancellationToken ct)
+    public async Task<SearchAgentAnswer> RunAsync(string storeId, string message, CancellationToken ct)
     {
         LastMessage = message;
-        LastStoreId = memoryStoreId;
-        onSessionCreated("sesn_test");
-        if (Block is not null) await Block.Task.WaitAsync(ct);
-        return Answer(message);
-    }
-
-    public Task InterruptAsync(string sessionId, CancellationToken ct = default)
-    {
-        Interrupted.Add(sessionId);
-        return Task.CompletedTask;
+        LastStoreId = storeId;
+        try
+        {
+            if (Block is not null) await Block.Task.WaitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            WasCancelled = true;
+            throw;
+        }
+        return new SearchAgentAnswer(Answer(message), "session-test");
     }
 }
 
 public sealed class FakePageFetcher : IPageFetcher
 {
     public PageContent? Page { get; set; }
-    public Task<PageContent?> FetchAsync(string url, CancellationToken ct = default) => Task.FromResult(Page);
+    public Exception? Error { get; set; }
+
+    public Task<PageContent> FetchAsync(string url, CancellationToken ct = default) =>
+        Error is not null ? Task.FromException<PageContent>(Error)
+        : Page is not null ? Task.FromResult(Page)
+        : Task.FromException<PageContent>(new PageReadException("Page read failed: HTTP 403 Forbidden", $"URL: {url}\nHTTP status: 403 Forbidden"));
 }
 
 public sealed class FakeRecapGenerator : IRecapGenerator
 {
-    public bool WebFetchWorks { get; set; }
     public List<string> Calls { get; } = [];
+    public Exception? Error { get; set; }
 
     public Task<RecapResult> FromPageAsync(PageContent page, CancellationToken ct = default)
     {
         Calls.Add("page");
+        if (Error is not null) return Task.FromException<RecapResult>(Error);
         return Task.FromResult(new RecapResult("Page summary.", ["a"], "en", RecapSource.Page, "test-model", page.Truncated));
     }
+}
 
-    public Task<RecapResult?> FromWebFetchAsync(string url, string title, CancellationToken ct = default)
-    {
-        Calls.Add("web_fetch");
-        return Task.FromResult(WebFetchWorks ? new RecapResult("Fetched summary.", ["b"], "en", RecapSource.WebFetch, "test-model", false) : null);
-    }
+/// <summary>Fake IClaudeCli: records the request and returns a fixed result.</summary>
+public sealed class FakeClaudeCli : IClaudeCli
+{
+    public ClaudeCliRequest? LastRequest { get; private set; }
+    public List<string> FilesSeen { get; } = [];
+    public Func<ClaudeCliRequest, ClaudeCliResult> Result { get; set; } =
+        _ => new ClaudeCliResult("session-1", "claude-opus-5-5", """{"results": []}""", null, TimeSpan.FromSeconds(1));
 
-    public Task<RecapResult> FromTitleAsync(string url, string title, CancellationToken ct = default)
+    public Task<ClaudeCliResult> RunAsync(ClaudeCliRequest request, CancellationToken ct = default)
     {
-        Calls.Add("title");
-        return Task.FromResult(new RecapResult("Title summary.", [], "en", RecapSource.Title, "test-model", false));
+        LastRequest = request;
+        FilesSeen.AddRange(Directory.EnumerateFiles(request.WorkingDirectory, "*", SearchOption.AllDirectories)
+            .Select(f => "/" + Path.GetRelativePath(request.WorkingDirectory, f).Replace('\\', '/')).Order(StringComparer.Ordinal));
+        return Task.FromResult(Result(request));
     }
 }

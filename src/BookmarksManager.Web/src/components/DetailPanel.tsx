@@ -41,7 +41,10 @@ function BookmarkDetail({ node, tree, onRecapAgain }: { node: ViewNode; tree: Tr
         <>
           <Alert color="red" icon={<IconAlertTriangle size={16} />} title="The AI recap failed">
             <Text size="sm" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{recap.error}</Text>
-            <Text size="xs" c="dimmed" mt={4}>{new Date(recap.updatedAt).toLocaleString()}</Text>
+            <Text size="xs" c="dimmed" mt={4}>
+              {recap.failedStep === 'page' ? 'Step: page download' : recap.failedStep === 'claude' ? 'Step: Claude run' : recap.failedStep ? `Step: ${recap.failedStep}` : ''}
+              {recap.failedStep ? ' · ' : ''}{new Date(recap.updatedAt).toLocaleString()}
+            </Text>
           </Alert>
           {recap.errorDetails && (
             <Stack gap={4}>

@@ -1,12 +1,13 @@
 using BookmarksManager.Api.Auth;
 using BookmarksManager.Api.Domain;
+using BookmarksManager.Api.Storage;
 
 namespace BookmarksManager.Api.Cli;
 
-/// <summary>Admin commands: <c>add-user &lt;id&gt;</c> and <c>export --all &lt;dir&gt;</c>.</summary>
+/// <summary>Admin commands: <c>add-user &lt;id&gt;</c>, <c>export --all &lt;dir&gt;</c> and <c>import --all &lt;dir&gt;</c>.</summary>
 public static class Commands
 {
-    public static readonly string[] Names = ["add-user", "export"];
+    public static readonly string[] Names = ["add-user", "export", "import"];
 
     public static async Task<int> RunAsync(string[] commandArgs, IServiceProvider services)
     {
@@ -16,6 +17,7 @@ public static class Commands
             {
                 "add-user" => await AddUserAsync(commandArgs, services),
                 "export" => await ExportAsync(commandArgs, services),
+                "import" => await ImportAsync(commandArgs, services),
                 _ => Usage(),
             };
         }
@@ -85,9 +87,58 @@ public static class Commands
         return 0;
     }
 
+    /// <summary>
+    /// Writes the files of an export (<c>&lt;dir&gt;/&lt;userId&gt;.json</c>, made by <c>export --all</c>) into the store
+    /// folder of each configured user. The folder name is the user's <c>MemoryStoreId</c> setting, so the settings do not
+    /// change. Used once to move the v1 data (memory stores) to the disk. A store folder that is not empty is skipped.
+    /// </summary>
+    private static async Task<int> ImportAsync(string[] args, IServiceProvider services)
+    {
+        if (args.Length < 3 || args[1] != "--all")
+        {
+            Console.Error.WriteLine("Usage: import --all <directory>");
+            return 2;
+        }
+        if (services.GetRequiredService<IMemoryStoreClient>() is not LocalFolderStoreClient store)
+        {
+            Console.Error.WriteLine("The import needs Storage:Mode=Local.");
+            return 2;
+        }
+        var dir = args[2];
+        var errors = 0;
+        foreach (var user in services.GetRequiredService<UserDirectory>().All)
+        {
+            var file = Path.Combine(dir, $"{user.Id}.json");
+            if (!File.Exists(file))
+            {
+                Console.WriteLine($"{user.Id}: no file {file}, skipped.");
+                continue;
+            }
+            var export = Json.Deserialize<ExportDto>(await File.ReadAllTextAsync(file));
+            if (export is null)
+            {
+                Console.Error.WriteLine($"{user.Id}: {file} is not a valid export.");
+                errors++;
+                continue;
+            }
+            if (!store.EnsureStore(user.MemoryStoreId))
+            {
+                Console.Error.WriteLine($"{user.Id}: the folder {store.StoreDirectory(user.MemoryStoreId)} is not empty, skipped.");
+                errors++;
+                continue;
+            }
+            await store.CreateAsync(user.MemoryStoreId, StorePaths.Readme, StoreReadme.Text);
+            foreach (var f in export.Folders) await store.CreateAsync(user.MemoryStoreId, StorePaths.Folder(f.Id), Json.Serialize(f));
+            foreach (var b in export.Bookmarks) await store.CreateAsync(user.MemoryStoreId, StorePaths.Bookmark(b.Id), Json.Serialize(b));
+            foreach (var r in export.Recaps) await store.CreateAsync(user.MemoryStoreId, StorePaths.Recap(r.BookmarkId), Json.Serialize(r));
+            Console.WriteLine($"{user.Id}: {export.Folders.Count} folders, {export.Bookmarks.Count} bookmarks, {export.Recaps.Count} recaps -> {store.StoreDirectory(user.MemoryStoreId)}");
+        }
+        return errors == 0 ? 0 : 1;
+    }
+
     private static int Usage()
     {
-        Console.Error.WriteLine("Commands: add-user <id> | export --all <directory>");
+        Console.Error.WriteLine("Commands: add-user <id> | export --all <directory> | import --all <directory>");
         return 2;
     }
 }
