@@ -1,0 +1,10 @@
+.git
+.github
+**/bin
+**/obj
+**/node_modules
+src/BookmarksManager.Api/wwwroot
+.data-dev
+tests
+*.md
+!agents/*.md
