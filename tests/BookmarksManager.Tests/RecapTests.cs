@@ -103,6 +103,35 @@ public class RecapTests
     {
         Assert.Throws<RecapFailedException>(() => ClaudeRecapGenerator.ParseJson("""{"summary": "", "tags": [], "language": "en"}""", RecapSource.Page, "m", false));
     }
+
+    [Fact]
+    public void Failed_recap_keeps_the_full_exception()
+    {
+        var error = Assert.Throws<InvalidOperationException>(ThrowWithInner);
+
+        var recap = RecapWorker.FailedRecap("bm1", error, DateTimeOffset.UnixEpoch);
+
+        Assert.Equal(RecapStatus.Failed, recap.Status);
+        Assert.Equal("Outer failure.", recap.Error);
+        Assert.Equal(error.ToString(), recap.ErrorDetails);
+        Assert.Contains(nameof(ThrowWithInner), recap.ErrorDetails);   // stack trace
+        Assert.Contains("Inner failure.", recap.ErrorDetails);         // inner exception
+    }
+
+    [Fact]
+    public void Failed_recap_details_are_cut_when_too_long()
+    {
+        var recap = RecapWorker.FailedRecap("bm1", new InvalidOperationException(new string('x', 100_000)), DateTimeOffset.UnixEpoch);
+
+        Assert.True(recap.ErrorDetails!.Length <= RecapWorker.MaxErrorDetailsLength + 20);
+        Assert.EndsWith("(cut)", recap.ErrorDetails);
+    }
+
+    private static void ThrowWithInner()
+    {
+        try { throw new HttpRequestException("Inner failure."); }
+        catch (Exception inner) { throw new InvalidOperationException("Outer failure.", inner); }
+    }
 }
 
 public sealed class StaticOptionsMonitor<T>(T value) : IOptionsMonitor<T>

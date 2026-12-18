@@ -51,6 +51,10 @@ public sealed record RecapDoc
     public string? Source { get; init; }
     public bool Truncated { get; init; }
     public string? Error { get; init; }
+
+    /// <summary>Full exception of a failed recap (<c>Exception.ToString()</c>: type, message, stack trace, inner exceptions).</summary>
+    public string? ErrorDetails { get; init; }
+
     public string? Model { get; init; }
     public DateTimeOffset UpdatedAt { get; init; }
 }

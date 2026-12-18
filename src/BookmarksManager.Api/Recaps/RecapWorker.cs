@@ -57,7 +57,7 @@ public sealed class RecapWorker(
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     logger.LogError(ex, "Recap of bookmark {Bookmark} (user {User}) failed.", job.BookmarkId, job.User.Id);
-                    await SaveFailedAsync(job, ex.Message, ct);
+                    await SaveFailedAsync(job, ex, ct);
                 }
             }
         }
@@ -103,21 +103,34 @@ public sealed class RecapWorker(
         logger.LogInformation("Recap of bookmark {Bookmark} done (source: {Source}).", bookmark.Id, result.Source);
     }
 
-    private async Task SaveFailedAsync(RecapJob job, string error, CancellationToken ct)
+    /// <summary>Max length of <see cref="RecapDoc.ErrorDetails"/> (a memory store file must stay below 100 KB).</summary>
+    public const int MaxErrorDetailsLength = 32_000;
+
+    private async Task SaveFailedAsync(RecapJob job, Exception error, CancellationToken ct)
     {
         try
         {
-            await bookmarks.SaveRecapAsync(job.User, new RecapDoc
-            {
-                BookmarkId = job.BookmarkId,
-                Status = RecapStatus.Failed,
-                Error = error,
-                UpdatedAt = time.GetUtcNow(),
-            }, ct);
+            await bookmarks.SaveRecapAsync(job.User, FailedRecap(job.BookmarkId, error, time.GetUtcNow()), ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Cannot save the failed status of recap {Bookmark}.", job.BookmarkId);
         }
+    }
+
+    /// <summary>The recap of a failed job: the message, and the full exception with its stack trace.</summary>
+    public static RecapDoc FailedRecap(string bookmarkId, Exception error, DateTimeOffset now)
+    {
+        var details = error.ToString();
+        if (details.Length > MaxErrorDetailsLength)
+            details = details[..MaxErrorDetailsLength] + "\n… (cut)";
+        return new RecapDoc
+        {
+            BookmarkId = bookmarkId,
+            Status = RecapStatus.Failed,
+            Error = error.Message,
+            ErrorDetails = details,
+            UpdatedAt = now,
+        };
     }
 }

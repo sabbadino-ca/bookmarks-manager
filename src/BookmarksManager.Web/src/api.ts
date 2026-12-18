@@ -19,6 +19,7 @@ export interface Tree { folders: TreeFolder[]; bookmarks: TreeBookmark[] }
 export interface Recap {
   bookmarkId: string; status: RecapStatus; summary: string | null; tags: string[]
   language: string | null; source: RecapSource | null; truncated: boolean; error: string | null
+  errorDetails: string | null
   model: string | null; updatedAt: string
 }
 

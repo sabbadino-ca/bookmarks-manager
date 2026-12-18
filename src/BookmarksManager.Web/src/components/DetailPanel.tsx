@@ -1,5 +1,5 @@
-import { Alert, Anchor, Badge, Button, Group, Loader, Stack, Text, Title } from '@mantine/core'
-import { IconAlertTriangle, IconExternalLink, IconRefresh } from '@tabler/icons-react'
+import { Alert, Anchor, Badge, Button, Code, CopyButton, Group, Loader, ScrollArea, Stack, Text, Title } from '@mantine/core'
+import { IconAlertTriangle, IconCheck, IconCopy, IconExternalLink, IconRefresh } from '@tabler/icons-react'
 import type { Tree } from '../api'
 import { useRecap } from '../hooks'
 import { folderPath, type ViewNode } from '../tree'
@@ -38,7 +38,30 @@ function BookmarkDetail({ node, tree, onRecapAgain }: { node: ViewNode; tree: Tr
         <Group gap="xs"><Loader size="xs" /><Text size="sm" c="dimmed">The AI recap is in progress…</Text></Group>
       )}
       {recap?.status === 'failed' && (
-        <Alert color="red" icon={<IconAlertTriangle size={16} />} title="The AI recap failed">{recap.error}</Alert>
+        <>
+          <Alert color="red" icon={<IconAlertTriangle size={16} />} title="The AI recap failed">
+            <Text size="sm" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{recap.error}</Text>
+            <Text size="xs" c="dimmed" mt={4}>{new Date(recap.updatedAt).toLocaleString()}</Text>
+          </Alert>
+          {recap.errorDetails && (
+            <Stack gap={4}>
+              <Group justify="space-between">
+                <Text size="xs" fw={500}>Error details</Text>
+                <CopyButton value={recap.errorDetails}>
+                  {({ copied, copy }) => (
+                    <Button size="compact-xs" variant="subtle" color={copied ? 'teal' : 'gray'}
+                      leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />} onClick={copy}>
+                      {copied ? 'Copied' : 'Copy'}
+                    </Button>
+                  )}
+                </CopyButton>
+              </Group>
+              <ScrollArea.Autosize mah={320} type="auto">
+                <Code block style={{ whiteSpace: 'pre', fontSize: 11 }}>{recap.errorDetails}</Code>
+              </ScrollArea.Autosize>
+            </Stack>
+          )}
+        </>
       )}
       {recap?.status === 'done' && (
         <>
