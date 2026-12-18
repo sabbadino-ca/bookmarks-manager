@@ -27,26 +27,10 @@ public sealed class ClaudeCliSearchAgentClient(IClaudeCli cli, IMemoryStoreClien
     /// <summary>The tools of the agent file. StructuredOutput is the internal tool of <c>--json-schema</c>.</summary>
     public static readonly string[] Tools = ["Read", "Grep", "Glob", ClaudeCli.StructuredOutputTool];
 
-    public static readonly string Schema = JsonSerializer.Serialize(new
-    {
-        type = "object",
-        properties = new
-        {
-            results = new
-            {
-                type = "array",
-                items = new
-                {
-                    type = "object",
-                    properties = new { id = new { type = "string" }, reason = new { type = "string" } },
-                    required = new[] { "id", "reason" },
-                    additionalProperties = false,
-                },
-            },
-        },
-        required = new[] { "results" },
-        additionalProperties = false,
-    });
+    /// <summary>JSON schema of the answer (<c>--json-schema</c>).</summary>
+    public const string Schema = """
+        {"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"reason":{"type":"string"}},"required":["id","reason"],"additionalProperties":false}}},"required":["results"],"additionalProperties":false}
+        """;
 
     /// <summary>The search reads files on disk, so it needs <c>Storage:Mode=Local</c>.</summary>
     public bool IsConfigured => store is LocalFolderStoreClient;
@@ -104,7 +88,7 @@ public sealed class ClaudeCliSearchAgentClient(IClaudeCli cli, IMemoryStoreClien
             .Distinct(StringComparer.Ordinal)
             .SelectMany(p => new[] { $"Read(/{p})", $"Read(/{p}/**)" })
             .ToArray();
-        return JsonSerializer.Serialize(new { permissions = new { deny } });
+        return "{\"permissions\":{\"deny\":[" + string.Join(",", deny.Select(r => JsonSerializer.Serialize(r, JsonContext.Default.String))) + "]}}";
     }
 
     private static void CopyStore(string source, string target)
@@ -121,3 +105,6 @@ public sealed class ClaudeCliSearchAgentClient(IClaudeCli cli, IMemoryStoreClien
 }
 
 public sealed class SearchFailedException(string message) : Exception(message);
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(string))]
+internal sealed partial class JsonContext : System.Text.Json.Serialization.JsonSerializerContext;

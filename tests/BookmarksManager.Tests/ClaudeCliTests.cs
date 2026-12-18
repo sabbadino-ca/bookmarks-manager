@@ -23,7 +23,7 @@ public sealed class ClaudeCliTests : IDisposable
     {
         var path = Path.Combine(_dir.FullName, "claude");
         File.WriteAllText(path, "#!/usr/bin/env bash\n" + script);
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return new ClaudeCli(Options.Create(new ClaudeOptions { CliPath = path, CliHome = cliHome, OAuthToken = Token }), NullLogger<ClaudeCli>.Instance);
     }
 

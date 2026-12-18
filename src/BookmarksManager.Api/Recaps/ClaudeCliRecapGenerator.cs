@@ -23,18 +23,10 @@ public interface IRecapGenerator
 /// <summary>Makes recaps with one <c>claude -p --agent bookmark-recap</c> run per bookmark (no tools).</summary>
 public sealed class ClaudeCliRecapGenerator(IClaudeCli cli, IOptions<ClaudeOptions> options) : IRecapGenerator
 {
-    public static readonly string Schema = JsonSerializer.Serialize(new
-    {
-        type = "object",
-        properties = new
-        {
-            summary = new { type = "string" },
-            tags = new { type = "array", items = new { type = "string" } },
-            language = new { type = "string" },
-        },
-        required = new[] { "summary", "tags", "language" },
-        additionalProperties = false,
-    });
+    /// <summary>JSON schema of the recap (<c>--json-schema</c>).</summary>
+    public const string Schema = """
+        {"type":"object","properties":{"summary":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"language":{"type":"string"}},"required":["summary","tags","language"],"additionalProperties":false}
+        """;
 
     public async Task<RecapResult> FromPageAsync(PageContent page, CancellationToken ct = default)
     {
