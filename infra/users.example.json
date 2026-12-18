@@ -1,0 +1,7 @@
+[
+  {
+    "Id": "alice",
+    "KeyHash": "<sha-256 of the API key, printed by: dotnet run --project src/BookmarksManager.Api -- add-user alice>",
+    "MemoryStoreId": "<store folder name, printed by add-user; for v1 users: the old memory store id>"
+  }
+]

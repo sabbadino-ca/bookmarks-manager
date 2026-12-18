@@ -491,3 +491,6 @@ $RECYCLE.BIN/
 
 # Frontend build output copied into the API
 src/BookmarksManager.Api/wwwroot/
+
+# Users of the Azure deploy (infra/deploy.ps1): not in git
+infra/*.local.json
