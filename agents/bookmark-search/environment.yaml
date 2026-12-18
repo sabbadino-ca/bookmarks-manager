@@ -1,7 +1,0 @@
-# Sandbox for the bookmark search agent.
-# Networking "limited" with no allowed hosts: the container has no internet access.
-# The agent only reads the user's memory store, which the app mounts read-only in each session.
-config:
-  type: cloud
-  networking:
-    type: limited
