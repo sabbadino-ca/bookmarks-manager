@@ -248,3 +248,4 @@ Changes and details found during phases 1–5:
 - Recap worker: a bookmark saved without a title (the default title is the host name) gets the title of the page.
 - Bookmarks open with a double-click in the tree (a single click selects).
 - PWA icons are made by `tools/make-icons.mjs`.
+- Recap errors (done before phase 7): a failed recap saves `error` = `ex.Message` and `errorDetails` = `ex.ToString()` (stack trace, inner exceptions), max 32,000 characters (a memory store file must stay below 100 KB). The detail panel shows the details in a scrollable box with a Copy button. Still to do in phase 7: `failedStep`, the page and CLI data, secret removal, the error label in the tree.
