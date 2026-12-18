@@ -4,7 +4,7 @@ One place for all bookmarks (Edge, Chrome, personal and work profiles), on deskt
 
 - Add a bookmark with a bookmarklet (desktop) or with the Android **Share** menu (installed PWA).
 - A background worker makes an AI recap of each page: the server reads the page, and Claude Opus 5.5 writes the recap from the full text (`claude -p --agent bookmark-recap`).
-- AI search: a Claude Code agent with only read tools (Read, Grep, Glob) searches a copy of your bookmark files (`claude -p --agent bookmark-search`).
+- AI search: a Claude Code agent with only read tools (Read, Grep, Glob) searches your bookmark files in place (`claude -p --agent bookmark-search`).
 - Tree view: create, rename, move (drag and drop or "Move to…"), delete.
 
 Claude access: **no Anthropic API key**. The app runs Claude Code in headless mode with a long-lived OAuth token (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`, Claude subscription).
@@ -25,7 +25,7 @@ The design and the decisions are in [PLAN.md](PLAN.md).
 
 ## Storage
 
-Each user has one folder on disk (`Storage:LocalPath`, production `/home/data`). It is the master copy of the data:
+Each user has one folder on disk (`Storage:LocalPath`: production `/home/bookmarks/data`, development `.data-dev/`). It is the master copy of the data:
 
 ```
 /README.md                 layout description for the search agent
@@ -41,9 +41,16 @@ The API keeps an in-memory cache. Run only **one** App Service instance.
 ## Claude Code
 
 - **Token:** on a computer with a Claude subscription, run `claude setup-token`. The token is valid for about one year: make a new one before it expires. Set it as `CLAUDE_CODE_OAUTH_TOKEN`. Do **not** set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` (the CLI would use them in place of the token).
-- **Agents:** the agent files are in the workspace folder `.claude/agents/` (setting `Claude:AgentsPath`). Before each run the app copies them to `<working folder of the run>/.claude/agents/`, where the CLI finds them, and starts `claude -p --agent <name>`: the CLI chooses the file whose frontmatter has that `name`. Nothing to copy by hand. Note: your own Claude Code sessions in this repository also see these two agents.
+- **Workspace:** every `claude` run starts in the Claude workspace (`Claude:WorkspacePath`): the folder that contains `.claude/` (agents, and any skills or settings) and the data folder, side by side. `claude -p --agent <name>` chooses the agent file by the `name` in its frontmatter. The search agent reads the data folder without `--add-dir`, because it is inside the workspace.
+
+  | | Workspace | `.claude/` | Data |
+  |---|---|---|---|
+  | Development | repository root | `.claude/` of the repository | `.data-dev/` |
+  | Container | `/home/bookmarks` | copied from the image once, at app start | `/home/bookmarks/data` |
+
+  The copy at start exists only because the persistent `/home` disk of App Service hides the files that the image puts under `/home` (`Claude:SeedPath`). Note: your own Claude Code sessions in this repository also see the two agents, and the settings in the repository `.claude/` apply to the app's runs in development.
 - **Tools:** the tool list is only in the agent files. The app reads the first event of each run and stops the run if the tools are not exactly the expected ones. `StructuredOutput` is the internal tool of `--json-schema`: keep it in the `tools` list of both agents.
-- **Isolation:** the search agent works on a copy of the user's folder in a temporary folder. `--permission-mode dontAsk` refuses reads outside it, and deny rules block the data root, `/app` and `/proc`.
+- **Isolation:** the search message gives the user's folder (`Collection folder: data/<id>/`). Deny rules block the folders of all other users, `.claude`, `/proc` (process environment), `/app`, `/sys` and `/root`, and `--permission-mode dontAsk` refuses reads outside the workspace.
 - **Errors:** a failed recap shows the error in the tree, and the full details (page data or CLI data, stack trace) in the detail panel. An expired token gives "Claude Code is not logged in, or the token is expired or not valid".
 - **Usage limits:** recaps and searches use the limits of the subscription. On a usage limit, the recap stays pending and is tried again after `Claude:RateLimitRetryMinutes`.
 - **Terms of use:** a subscription token is for the subscriber's own use. Check the terms before other persons use the app.
@@ -87,8 +94,8 @@ v1 kept the data in Claude Managed Agents memory stores. This version has no API
 1. `git checkout 44130dc` (the last v1 version), then with `ANTHROPIC_API_KEY` set and the `Users__*` settings of production:
    `dotnet run --project src/BookmarksManager.Api -- export --all ./export --Storage:Mode=Claude`
 2. Go back to the current version: `git checkout main`.
-3. Copy `./export` to the server (or run there), then: `dotnet run --project src/BookmarksManager.Api -- import --all ./export --Storage:LocalPath=/home/data`.
-   In the container: `dotnet BookmarksManager.Api.dll import --all /home/export` (SSH console of the App Service).
+3. Copy `./export` to the server (or run there), then: `dotnet run --project src/BookmarksManager.Api -- import --all ./export --Storage:LocalPath=/home/bookmarks/data`.
+   In the container: `dotnet BookmarksManager.Api.dll import --all /home/export` (SSH console of the App Service; the settings already point to `/home/bookmarks/data`).
 
 ## Deploy to Azure App Service (container)
 
