@@ -15,7 +15,7 @@ The design and the decisions are in [PLAN.md](PLAN.md).
 
 | Path | Content |
 |---|---|
-| `src/BookmarksManager.Api` | ASP.NET Core 10 minimal API. Serves the frontend from `wwwroot`. Starts the Claude Code CLI. |
+| `src/BookmarksManager.Api` | ASP.NET Core 11 minimal API (.NET 11). Serves the frontend from `wwwroot`. Starts the Claude Code CLI. |
 | `src/BookmarksManager.Web` | React + Vite + Mantine PWA. `npm run build` writes into the API `wwwroot`. |
 | `tests/BookmarksManager.Tests` | xUnit tests (store, tree rules, recap worker, search, CLI runner, HTTP API). |
 | `.claude/agents/` | The Claude Code agents of the app: `bookmark-recap.md`, `bookmark-search.md`. |
@@ -57,7 +57,7 @@ The API keeps an in-memory cache. Run only **one** App Service instance.
 
 ## Run locally
 
-Requirements: .NET 10 SDK, Node.js 22, Claude Code (logged in, or `CLAUDE_CODE_OAUTH_TOKEN` set).
+Requirements: .NET 11 SDK (11.0.100 or later), Node.js 22, Claude Code (logged in, or `CLAUDE_CODE_OAUTH_TOKEN` set).
 
 1. Windows only: set `Claude:CliPath` to the full path of `claude.exe` (the app starts the CLI without a shell).
 2. Make a user. In Development, the store folder is `.data-dev/`:
@@ -75,7 +75,7 @@ Requirements: .NET 10 SDK, Node.js 22, Claude Code (logged in, or `CLAUDE_CODE_O
 4. Frontend:
    - with hot reload: `cd src/BookmarksManager.Web && npm install && npm run dev` (proxy `/api` to port 5218), or
    - built into the API: `npm run build`, then open http://localhost:5218.
-5. Tests: `dotnet test` (the CLI runner tests use a fake `claude` script; they run on Linux and macOS).
+5. Tests: `dotnet test` (the CLI runner tests use a fake `claude` script; they run on Linux and macOS). In a Linux container without `/run/user/<uid>`, set `VSTEST_ARTIFACTS_BASE_DIRECTORY=/tmp` to remove the VSTest artifacts warning.
 
 ## Admin commands
 

@@ -22,7 +22,7 @@ RUN npm install --no-audit --no-fund --prefix /opt/cc "@anthropic-ai/claude-code
  && /usr/local/bin/claude --version
 
 # ---- API
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS api
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS api
 WORKDIR /src
 COPY src/BookmarksManager.Api/BookmarksManager.Api.csproj src/BookmarksManager.Api/
 RUN dotnet restore src/BookmarksManager.Api/BookmarksManager.Api.csproj
@@ -31,7 +31,7 @@ COPY --from=web /src/src/BookmarksManager.Api/wwwroot src/BookmarksManager.Api/w
 RUN dotnet publish src/BookmarksManager.Api/BookmarksManager.Api.csproj -c Release -o /app --no-restore
 
 # ---- Runtime
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 COPY --from=claude /usr/local/bin/claude /usr/local/bin/claude
 COPY --from=api /app /app
 # Claude workspace = /home/bookmarks (persistent disk): .claude/ and the data folder data/ side by side. Every claude run

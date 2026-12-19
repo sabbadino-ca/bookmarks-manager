@@ -25,7 +25,7 @@ History: v1 (phases 1–5) used an Anthropic API key, the Messages API, Managed 
 bookmarks-manager/
   PLAN.md                          this plan (history in git)
   BookmarksManager.sln
-  src/BookmarksManager.Api/        ASP.NET Core 10 minimal API + serves SPA from wwwroot
+  src/BookmarksManager.Api/        ASP.NET Core 11 minimal API + serves SPA from wwwroot
   src/BookmarksManager.Web/        React + Vite + TypeScript PWA (build output -> Api/wwwroot)
   tests/BookmarksManager.Tests/    xUnit
   .claude/agents/bookmark-search.md  Claude Code agent for the AI search (--agent bookmark-search)
@@ -253,6 +253,19 @@ The six open points, checked with real `claude -p` runs in the cloud build sessi
 5. Agent look-up: the files in `<HOME>/.claude/agents/` are found when the app sets `HOME`, and the files in `<working folder>/.claude/agents/` are found also when the working folder is not in a git repository. Also found: the files in `.claude/agents/` of a PARENT of the working folder (with and without git). The app uses the workspace, or the user's folder below it, as working folder (see "Claude workspace").
 6. Errors: no login / bad token -> exit 1, result event `is_error: true`, `subtype: success`, `api_error_status: 401`, `api_error_type: authentication_error`, `result: "Not logged in · Please run /login"` or `"Failed to authenticate. API Error: 401 OAuth access token is invalid."`. Rate limit and refusal: not seen; classified by `api_error_status` 429 and the result text.
 Also checked: a real search (Italian query, English and Italian recaps, a recap with a prompt injection) gave the correct bookmarks with Italian reasons and did not obey the injection; 8 s, 9 turns.
+
+### Migration to .NET 11 (2026-12-19)
+Source: the Microsoft guide "Migrate from ASP.NET Core in .NET 10 to ASP.NET Core in .NET 11" and the breaking-change lists of .NET 11 and ASP.NET Core 11 (read from their source in the `dotnet/AspNetCore.Docs` and `dotnet/docs` repositories). .NET 11.0.1 (SDK 11.0.101) is an STS release, supported until 2028-11-14 (the same date as .NET 10 LTS).
+- Changes: `TargetFramework` `net11.0` (API and tests); `Microsoft.AspNetCore.Mvc.Testing` `11.0.1` (a fixed version: in .NET 11, restore no longer takes a higher version from the global packages folder); Docker `sdk:11.0` and `aspnet:11.0`; workflow `dotnet-version: 11.0.x`. No `global.json` in the repository, so nothing to change there. No other package is a `Microsoft.AspNetCore.*` / `Microsoft.Extensions.*` package. No code change.
+- The `11.0` images are based on Ubuntu 26.04 (the `10.0` images: Ubuntu 24.04). Checked: the pinned `claude` 2.1.352 binary runs there, and the app starts in a file system made from the `aspnet:11.0` layers (workspace seed, CLI start, agent found, error classified).
+- Breaking changes checked for this app:
+  - `BackgroundService` failure: `RunAsync` now throws and the process exit code is not zero. `RecapWorker` catches the errors of each job, so normal errors do not stop the host.
+  - Empty strings in chained configuration (`AddConfiguration`) now override: the app does not use `AddConfiguration`.
+  - `Uri` / `UriBuilder.Host` stricter: only odd IPv6 forms and composite host values; the app does not use `UriBuilder`.
+  - Kestrel: stricter HTTP/2 and HTTP/3 headers, HTTP/1.1 connection closed after a request with both `Content-Length` and `Transfer-Encoding`. No effect for browsers and the App Service front end.
+  - `dotnet test` in a container needs `VSTEST_ARTIFACTS_BASE_DIRECTORY` (the official SDK images set it).
+  - Not used here: Blazor, MVC, Identity, OpenAPI, ConcurrencyLimiter, response compression, HttpSys, SqlClient, MAUI.
+- Verification: build with no warnings, 85 tests pass on the 11.0.1 runtime, published app serves `/`, `/add`, `/sw.js` and the API, and a real search through the API ran the `claude` CLI.
 
 ## Out of scope for v1
 Import from browser HTML export, browser extension, sign-up UI, embeddings, more than one App Service instance, Anthropic API key (phase 7 uses only the Claude Code OAuth token).
