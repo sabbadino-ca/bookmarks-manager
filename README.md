@@ -59,7 +59,12 @@ The API keeps an in-memory cache. Run only **one** App Service instance.
 
 Requirements: .NET 11 SDK (11.0.100 or later), Node.js 22, Claude Code (logged in, or `CLAUDE_CODE_OAUTH_TOKEN` set).
 
-1. Windows only: set `Claude:CliPath` to the full path of `claude.exe` (the app starts the CLI without a shell).
+1. Windows only: set `Claude:CliPath` to the full path of `claude.exe` (the app starts the CLI without a shell). The default value is `claude`. Use user secrets:
+   ```sh
+   cd src/BookmarksManager.Api
+   dotnet user-secrets set "Claude:CliPath" "<full path of claude.exe>"
+   ```
+   To find the path, run `where.exe claude` (PowerShell: `(Get-Command claude).Source`).
 2. Make a user. In Development, the store folder is `.data-dev/`:
    ```sh
    dotnet run --project src/BookmarksManager.Api -- add-user <id>
@@ -73,7 +78,7 @@ Requirements: .NET 11 SDK (11.0.100 or later), Node.js 22, Claude Code (logged i
    ```
 3. Start the API: `dotnet run --project src/BookmarksManager.Api --launch-profile http` (http://localhost:5218).
 4. Frontend:
-   - with hot reload: `cd src/BookmarksManager.Web && npm install && npm run dev` (proxy `/api` to port 5218), or
+   - with hot reload: `cd src/BookmarksManager.Web && npm install && npm run dev` (proxy `/api` to port 5218), then open http://localhost:5173 (the Vite default port), or
    - built into the API: `npm run build`, then open http://localhost:5218.
 5. Tests: `dotnet test` (the CLI runner tests use a fake `claude` script; they run on Linux and macOS). In a Linux container without `/run/user/<uid>`, set `VSTEST_ARTIFACTS_BASE_DIRECTORY=/tmp` to remove the VSTest artifacts warning.
 
