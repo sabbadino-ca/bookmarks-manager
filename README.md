@@ -20,7 +20,7 @@ The design and the decisions are in [PLAN.md](PLAN.md).
 | `tests/BookmarksManager.Tests` | xUnit tests (store, tree rules, recap worker, search, CLI runner, HTTP API). |
 | `.claude/agents/` | The Claude Code agents of the app: `bookmark-recap.md`, `bookmark-search.md`. |
 | `Dockerfile` | Container image: .NET runtime + API + frontend + pinned Claude Code + agent files. |
-| `infra/` | Azure resources: `main.bicep` and `deploy.ps1` (run by hand). |
+| `infra/` | Azure resources: `main.bicep` and `deploy.sh` (bash, run by hand). |
 | `tools/make-icons.mjs` | Makes the PWA PNG icons. |
 
 ## Storage
@@ -108,24 +108,27 @@ Two parts:
 
 | Part | What | How |
 |---|---|---|
-| Azure resources | Container registry (Basic), App Service plan (Linux, B2, 1 instance), Web App for Containers, all app settings | `infra/main.bicep`, deployed by hand with `infra/deploy.ps1` from your computer |
+| Azure resources | Container registry (Basic), App Service plan (Linux, B2, 1 instance), Web App for Containers, all app settings | `infra/main.bicep`, deployed by hand with `infra/deploy.sh` from your computer |
 | App | Build, test, image, deploy | GitHub workflow `.github/workflows/deploy.yml`, on each push to `main` (or manual start) |
 
 GitHub has no Azure management rights: it only pushes the image to the registry (registry user and password) and deploys it with the publish profile.
 
 ### 1. Azure resources (first time, and after each change of `infra/` or of the users)
 
-Requirements: PowerShell 7, Azure CLI logged in (`az login`) with **Owner** on the subscription or the resource group (the template gives the Web App the AcrPull role), optional GitHub CLI (`gh auth login`) in this repository.
+Requirements: bash (Git Bash on Windows, Linux, macOS or WSL), Azure CLI logged in (`az login`) with **Owner** on the subscription or the resource group (the template gives the Web App the AcrPull role), optional GitHub CLI (`gh auth login`) in this repository.
 
 1. Copy `infra/users.example.json` to `infra/users.local.json` (not in git) and put the users in it (`add-user` prints the values).
-2. Run:
-   ```powershell
-   $env:CLAUDE_CODE_OAUTH_TOKEN = '<token from claude setup-token>'
-   ./infra/deploy.ps1 -SetGitHubSecrets      # options: -ResourceGroup (default rg-bookmarks-manager), -Location (default italynorth), -WebAppName, -RegistryName
+2. Run, from the repository root:
+   ```bash
+   ./infra/deploy.sh --set-github-secrets
+   # options: --resource-group (default rg-bookmarks-manager), --location (default italynorth),
+   #          --users-file, --web-app-name, --registry-name, --help
    ```
+   The script asks for the token (the text does not show). It uses `CLAUDE_CODE_OAUTH_TOKEN` if that variable is set.
    The script creates the resource group, deploys the template, keeps the image that runs now, and sets in GitHub:
    variables `AZURE_WEBAPP_NAME`, `ACR_LOGIN_SERVER`; secrets `ACR_USERNAME`, `ACR_PASSWORD`, `AZURE_WEBAPP_PUBLISH_PROFILE`.
-   Without `-SetGitHubSecrets` it prints the commands to get the values.
+   Without `--set-github-secrets` it prints the commands to get the values.
+   Azure checks each user against the type in `main.bicep` (`Id`, `MemoryStoreId` not empty; `KeyHash` 64 characters) before it changes a resource.
 
 The template owns **all** the app settings (`CLAUDE_CODE_OAUTH_TOKEN`, `Users__N__*`, `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`, `WEBSITES_PORT=8080`): a setting added by hand in the portal is removed at the next run. To add a user or change the token: change `users.local.json` or the token, then run the script again.
 

@@ -528,7 +528,7 @@ CLAUDE.local.md
 *.PublishSettings
 
 # --- Azure (infra/) ---
-# Users of the Azure deploy (infra/deploy.ps1): they contain key hashes
+# Users of the Azure deploy (infra/deploy.sh): they contain key hashes
 infra/*.local.json
 # Output of `bicep build` (ARM JSON made from main.bicep)
 infra/main.json

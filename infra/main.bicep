@@ -1,5 +1,5 @@
 // Azure resources of Bookmarks Manager: container registry, App Service plan (Linux) and Web App for Containers.
-// Deploy it manually with infra/deploy.ps1 (az login on your computer). GitHub only pushes images and deploys them
+// Deploy it manually with infra/deploy.sh (az login on your computer). GitHub only pushes images and deploys them
 // with the publish profile (.github/workflows/deploy.yml).
 //
 // IMPORTANT: this file owns ALL the app settings of the Web App. A setting added by hand in the portal is removed
@@ -24,15 +24,30 @@ param registryName string = 'bookmarks${uniqueString(resourceGroup().id)}'
 @allowed(['B2', 'B3', 'S2', 'S3', 'P0v3', 'P1v3'])
 param planSku string = 'B2'
 
-@description('Container image to run, without "DOCKER|". deploy.ps1 keeps the image that runs now; the first deploy uses a placeholder until GitHub deploys the app.')
+@description('Container image to run, without "DOCKER|". deploy.sh keeps the image that runs now; the first deploy uses a placeholder until GitHub deploys the app.')
 param containerImage string = 'mcr.microsoft.com/appsvc/staticsite:latest'
 
 @description('Long-lived Claude Code OAuth token (claude setup-token). Never an Anthropic API key.')
 @secure()
 param claudeOauthToken string
 
-@description('Users of the app: [{ "Id": "...", "KeyHash": "<sha-256 of the key>", "MemoryStoreId": "<store folder>" }]. The add-user command prints these values.')
-param users array
+@description('A user of the app. The add-user command prints these values. Azure checks each user against this type before the deploy.')
+type user = {
+  @minLength(1)
+  Id: string
+
+  @description('SHA-256 of the API key: 64 hexadecimal characters.')
+  @minLength(64)
+  @maxLength(64)
+  KeyHash: string
+
+  @description('Name of the store folder of the user.')
+  @minLength(1)
+  MemoryStoreId: string
+}
+
+@description('Users of the app: [{ "Id": "...", "KeyHash": "<sha-256 of the key>", "MemoryStoreId": "<store folder>" }].')
+param users user[]
 
 var registryLoginServer = '${registryName}.azurecr.io'
 var acrPullRoleId = '7f951dda-4ed3-4680-a7ca-43fe172d538d' // Built-in role "AcrPull".

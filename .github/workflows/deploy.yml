@@ -46,7 +46,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
-      # Registry admin user (az acr credential show). infra/deploy.ps1 -SetGitHubSecrets sets the two secrets.
+      # Registry admin user (az acr credential show). infra/deploy.sh --set-github-secrets sets the two secrets.
       - uses: docker/login-action@v3
         if: env.PUSH == 'true'
         with:
@@ -63,7 +63,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    # Deploy only from main. The Azure resources come from infra/main.bicep (infra/deploy.ps1, run by hand).
+    # Deploy only from main. The Azure resources come from infra/main.bicep (infra/deploy.sh, run by hand).
     # Needs the variables AZURE_WEBAPP_NAME, ACR_LOGIN_SERVER and the secret AZURE_WEBAPP_PUBLISH_PROFILE.
     # The Web App pulls the image from the registry with its managed identity.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AZURE_WEBAPP_NAME != '' && vars.ACR_LOGIN_SERVER != ''
