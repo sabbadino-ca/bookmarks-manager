@@ -4,6 +4,11 @@ What the app is, how to run it and how to deploy it: [README.md](README.md). Des
 
 ## Commands
 - Tests: `dotnet test` (from the repository root). The `ClaudeCliTests` use a fake `claude` bash script and return at once on Windows: they run only on Linux and macOS (CI).
+- Tests on Linux, on a Windows computer (Docker Desktop must run). From the repository root, in PowerShell:
+  ```
+  docker run --rm -v "${PWD}:/repo:ro" mcr.microsoft.com/dotnet/sdk:11.0 bash -c 'mkdir /src && tar -C /repo --exclude=bin --exclude=obj --exclude=node_modules --exclude=.git --exclude=.data-dev -cf - . | tar -C /src -xf - && cd /src && dotnet test'
+  ```
+  The repository is mounted read-only and copied without the build output, so the Windows `bin/` and `obj/` do not change. In Git Bash, put `MSYS_NO_PATHCONV=1` before the command. Run it before a push that changes `ClaudeCli` or its tests.
 - Frontend (`src/BookmarksManager.Web`): `npm run build` (writes into the API `wwwroot`), `npm run lint`.
 
 ## Writing rules
