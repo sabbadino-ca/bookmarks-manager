@@ -9,6 +9,10 @@ namespace BookmarksManager.Api.Storage;
 /// </summary>
 public sealed class LocalFolderStoreClient(string rootPath) : IMemoryStoreClient
 {
+    /// <summary>UTF-8 without a byte order mark: all tools read the files (for example a JSON parser that refuses a BOM).
+    /// The reads still accept old files with a BOM (<see cref="Encoding.UTF8"/> removes it).</summary>
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private readonly SemaphoreSlim _lock = new(1, 1);
 
     public string RootPath { get; } = Path.GetFullPath(rootPath);
@@ -110,7 +114,7 @@ public sealed class LocalFolderStoreClient(string rootPath) : IMemoryStoreClient
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var tmp = file + ".tmp";
-        await File.WriteAllTextAsync(tmp, content, Encoding.UTF8, ct);
+        await File.WriteAllTextAsync(tmp, content, Utf8NoBom, ct);
         File.Move(tmp, file, overwrite: true);
     }
 }
