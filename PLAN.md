@@ -33,7 +33,7 @@ bookmarks-manager/
   .claude/agents/bookmark-search.md  Claude Code agent for the AI search (--agent bookmark-search)
   .claude/agents/bookmark-recap.md   Claude Code agent for the AI recap (--agent bookmark-recap)
   Dockerfile                       .NET runtime + pinned Claude Code CLI + agent files
-  infra/                           main.bicep, deploy.ps1, users.example.json (Azure resources)
+  infra/                           main.bicep, deploy.sh, users.example.json (Azure resources)
   .github/workflows/deploy.yml     build, test, image to the registry, deploy
   tools/make-icons.mjs             makes the PWA icons
   .data-dev/                       development data (not in git)
@@ -243,14 +243,14 @@ Status (2026-12-21): phases 0–5, 7 and 8 are done in the code. The app is not 
    4. Recap: `ClaudeCliRecapGenerator` (`--agent bookmark-recap`), no fallback, `PageReadException`, full error details, error label in the tree.
    5. Search: `ClaudeCliSearchAgentClient` (`--agent bookmark-search`), runs in the user's folder inside the Claude workspace (the first version had deny rules for the other users; replaced, see "Isolation").
    6. Removed: NuGet `Anthropic`, `ClaudeMemoryStoreClient`, `ClaudeRecapGenerator`, `ClaudeSearchAgentClient`, settings `Claude:Model`, `Claude:SearchAgentId`, `Claude:SearchEnvironmentId`, `Claude:SearchBudgetUsd`, `agents/bookmark-search/environment.yaml`.
-   7. `Dockerfile` (native Claude Code binary from the pinned npm package, no Node at run time), `.github/workflows/deploy.yml` (image to the Azure Container Registry, deploy with the publish profile). Not built in the build session (no Docker daemon). The CI job `image` builds it: it passed on 2026-12-18, 2026-12-19 and 2026-12-21. The job `deploy` is skipped until the GitHub variables and secrets are set (`deploy.ps1 -SetGitHubSecrets`).
+   7. `Dockerfile` (native Claude Code binary from the pinned npm package, no Node at run time), `.github/workflows/deploy.yml` (image to the Azure Container Registry, deploy with the publish profile). Not built in the build session (no Docker daemon). The CI job `image` builds it: it passed on 2026-12-18, 2026-12-19 and 2026-12-21. The job `deploy` is skipped until the GitHub variables and secrets are set (`deploy.sh --set-github-secrets`).
    8. README.
-   9. Azure resources as code (2026-12-18): `infra/main.bicep` + `infra/deploy.ps1` (see "Azure resources").
-   Still to do by the owner: `claude setup-token`, make `infra/users.local.json` (template: `infra/users.example.json`), run `infra/deploy.ps1 -SetGitHubSecrets`, export the v1 data and import it (README: Migration).
+   9. Azure resources as code (2026-12-18): `infra/main.bicep` + `infra/deploy.ps1` (see "Azure resources"). 2026-12-21: `deploy.ps1` (PowerShell 7) is replaced by `infra/deploy.sh` (bash).
+   Still to do by the owner: `claude setup-token`, make `infra/users.local.json` (template: `infra/users.example.json`), run `infra/deploy.sh --set-github-secrets`, export the v1 data and import it (README: Migration).
 8. Migration to .NET 11 (see "Migration to .NET 11"). **Done (2026-12-19).**
 
 Open items (2026-12-21):
-- First deploy to Azure (owner steps above). After `deploy.ps1 -SetGitHubSecrets`, the next CI run deploys the image.
+- First deploy to Azure (owner steps above). After `deploy.sh --set-github-secrets`, the next CI run deploys the image.
 - Verification: the local run checks, the UI checks and all checks after the deploy are not done (see the status in "Verification").
 - After the deploy: the atomic write on the `/home` disk.
 - CI: `actions/checkout@v4`, `actions/setup-node@v4`, `actions/setup-dotnet@v4` and the Docker actions use Node.js 20, which GitHub deprecates (warning in each run; the jobs still pass). Change to versions that use Node.js 24.
@@ -258,13 +258,14 @@ Open items (2026-12-21):
 - Token renewal: about one year after `claude setup-token` (calendar reminder).
 
 ### Azure resources (`infra/`)
-Decisions of the owner: region Italy North; Azure Container Registry; GitHub deploys with the publish profile (no Azure login in GitHub); no Key Vault; the Bicep part runs only by hand; no backup for now.
+Decisions of the owner: region Italy North; deploy script in bash, not PowerShell 7 (2026-12-21: Git Bash and the Azure CLI are on the owner's computer, PowerShell 7 is not); Azure Container Registry; GitHub deploys with the publish profile (no Azure login in GitHub); no Key Vault; the Bicep part runs only by hand; no backup for now.
 - `infra/main.bicep` (resource group scope): container registry Basic (admin user on, for the GitHub push), App Service plan Linux B2 with 1 instance, Web App for Containers (system-assigned identity, AcrPull role on the registry, `acrUseManagedIdentityCreds`, Always On, HTTPS only, FTP off, TLS 1.2), basic authentication on for the SCM site only (the publish profile needs it; new Web Apps have it off).
   Names: `bookmarks-<uniqueString(resource group id)>` (Web App) and `bookmarks<…>` (registry), the same at each run; parameters can change them.
-- App settings: all in the template. Secure parameter `claudeOauthToken`; parameter `users` (array of `{Id, KeyHash, MemoryStoreId}`) becomes `Users__N__*`. A setting added in the portal is removed at the next deploy.
-- `infra/deploy.ps1` (PowerShell 7, `az`): reads the token (environment or prompt) and `infra/users.local.json` (not in git), creates the resource group, keeps the image that runs now (`linuxFxVersion`; first deploy: a placeholder image), deploys with a temporary parameters file (the token is never on a command line), and with `-SetGitHubSecrets` sets the GitHub variables `AZURE_WEBAPP_NAME`, `ACR_LOGIN_SERVER` and secrets `ACR_USERNAME`, `ACR_PASSWORD`, `AZURE_WEBAPP_PUBLISH_PROFILE` with `gh` (secrets through stdin).
+- App settings: all in the template. Secure parameter `claudeOauthToken`; parameter `users` (type `user[]`: `Id` and `MemoryStoreId` not empty, `KeyHash` 64 characters; Azure checks it before it changes a resource) becomes `Users__N__*`. A setting added in the portal is removed at the next deploy.
+- `infra/deploy.sh` (bash: Git Bash, Linux, macOS or WSL; `az`): reads the token (environment, or a prompt that does not show the text) and `infra/users.local.json` (not in git), creates the resource group, keeps the image that runs now (`linuxFxVersion`; first deploy: a placeholder image), deploys with a temporary parameters file (the token is never on a command line), and with `--set-github-secrets` sets the GitHub variables `AZURE_WEBAPP_NAME`, `ACR_LOGIN_SERVER` and secrets `ACR_USERNAME`, `ACR_PASSWORD`, `AZURE_WEBAPP_PUBLISH_PROFILE` with `gh` (secrets through stdin). Bash has no JSON parser: the script only checks that the users file is a JSON array, and the `user` type in `main.bicep` checks the fields. On Windows, `cygpath` gives `az` Windows paths. `.gitattributes` keeps `*.sh` with LF line endings.
 - Why GitHub cannot run the Bicep part: a publish profile only deploys to an existing Web App; it cannot create resources or push to the registry.
 - Checked here: `bicep lint` and `bicep build` (no warnings), `actionlint`, and the script with fake `az` and `gh` (first deploy, second deploy, missing users file). Not run against Azure (no Azure access in the build session).
+- `deploy.sh` checked on Windows (Git Bash, Azure CLI 2.94.1, Bicep 0.50.24, 2026-12-21): `az bicep build` and `az bicep lint` with the `user` type (no warnings), and the script with fake `az` and `gh`: first deploy with GitHub secrets, second deploy (image kept), `--web-app-name` that does not exist yet, missing users file, users file with BOM and CRLF, file that is not an array, failed deploy (temporary file removed), unknown option, token from the prompt, empty token, API key warning. The token was never on a command line, and the parameters file was valid JSON. Not run against Azure. Not checked with `shellcheck` (not installed, Docker not running).
 
 ### Results of the checks (Claude Code 2.1.352)
 The six open points, checked with real `claude -p` runs in the cloud build session. Those runs used the session's own Claude connection, not the OAuth token; the CLI behavior is the same. The token path was checked with a token that is not valid: the CLI used it (`401 OAuth access token is invalid`).
