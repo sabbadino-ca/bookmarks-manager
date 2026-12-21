@@ -79,6 +79,7 @@ public sealed class ClaudeCliTests : IDisposable
             Assert.Contains($"CLAUDE_CODE_OAUTH_TOKEN={Token}", env);
             Assert.Contains($"HOME={home}", env);
             Assert.Contains("DISABLE_AUTOUPDATER=1", env);
+            Assert.Contains("CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", env);
             Assert.DoesNotContain(env, l => l.StartsWith("ANTHROPIC_API_KEY=", StringComparison.Ordinal));
             Assert.DoesNotContain(env, l => l.StartsWith("Users__", StringComparison.Ordinal));
 

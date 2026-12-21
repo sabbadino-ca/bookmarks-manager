@@ -323,6 +323,9 @@ public sealed class ClaudeCli(IOptions<ClaudeOptions> options, ILogger<ClaudeCli
         psi.Environment["DISABLE_AUTOUPDATER"] = "1";
         psi.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
         psi.Environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
+        // No CLAUDE.md in the run: the CLI loads every CLAUDE.md of the working directory, its parents and HOME, also with
+        // --agent. In development the workspace is the repository root, so the developer CLAUDE.md would go into each run.
+        psi.Environment["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1";
     }
 
     private static void Kill(Process process)
