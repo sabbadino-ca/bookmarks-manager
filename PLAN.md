@@ -25,6 +25,7 @@ History: v1 (phases 1–5) used an Anthropic API key, the Messages API, Managed 
 bookmarks-manager/
   PLAN.md                          this plan (history in git)
   README.md
+  CLAUDE.md                        working rules for Claude Code sessions in this repository (not for the app's agents)
   BookmarksManager.slnx
   src/BookmarksManager.Api/        ASP.NET Core 11 minimal API + serves SPA from wwwroot
   src/BookmarksManager.Web/        React + Vite + TypeScript PWA (build output -> Api/wwwroot)
@@ -52,9 +53,9 @@ One deployable unit (one container): the API serves the static frontend. Same or
 One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) for tests (`src/BookmarksManager.Api/Claude/ClaudeCli.cs`).
 - Executable path from setting `Claude:CliPath` (default `claude`). Claude Code version pinned in the Dockerfile (2.1.352).
 - Arguments in `ProcessStartInfo.ArgumentList` (no shell). The prompt goes through **stdin**, never as an argument (page text can be 100k characters; Linux limits one argument to 128 KB).
-- Clean environment for the child process: only `PATH`, `HOME`, locale, temp and proxy variables, `CLAUDE_CODE_OAUTH_TOKEN` (setting `Claude:OAuthToken` or the environment), `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. Never `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`, never `Users__*`.
+- Clean environment for the child process: only `PATH`, `HOME`, locale, temp and proxy variables, `CLAUDE_CODE_OAUTH_TOKEN` (setting `Claude:OAuthToken` or the environment), `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`. Never `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`, never `Users__*`.
 - Working directory: the Claude workspace `Claude:WorkspacePath` (see "Claude workspace"), or a folder inside it (`ClaudeCliRequest.WorkingDirectory`; the search uses the user's folder). The CLI finds the agents in `.claude/agents` of a parent folder. No copy before a run. No `<workspace>/.claude/agents/*.md` -> `AgentNotFound`, and a working directory outside the workspace -> error, before the CLI starts.
-- `HOME` of the child: `Claude:CliHome`, empty = the HOME of the app user (CLI configuration and login only). A CLAUDE.md in the workspace or in HOME is loaded into every run (also with `--agent`): only put there what the agents may read.
+- `HOME` of the child: `Claude:CliHome`, empty = the HOME of the app user (CLI configuration and login only). Without `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, every CLAUDE.md in the working directory, its parents and HOME is loaded into the run (also with `--agent`, checked). In development the workspace is the repository root, so the developer `CLAUDE.md` would go into each recap and search run: the runner sets the variable (2026-12-21). Do not put a `CLAUDE.md` in `.claude/`: the container copies `.claude/` into the production workspace.
 - Arguments: `-p --agent <name> --permission-mode dontAsk --strict-mcp-config --no-session-persistence --output-format stream-json --verbose`, then per run `--effort <level> --json-schema <schema>` (search also `--max-turns`).
   - **The tool list is only in the agent file** (decision of the owner). Safety net: the runner reads the `system/init` event (first line) and kills the process at once if its `tools` are not exactly the expected list.
   - `--permission-mode dontAsk` must be on the command line: a `permissionMode` field in the agent file does not change the mode of the main session (checked).
@@ -88,7 +89,7 @@ One class starts all `claude -p` processes, behind an interface (`IClaudeCli`) f
 - Folders are NOT directories: `parentId` gives the tree. So "move" is ONE update of one file (no mass rename, no partial state).
 - `order` is a fractional number (a value between the two neighbours) -> a move or re-order changes only one file.
 - `IMemoryStoreClient` (interface name kept): create / update / delete files. Updates use the SHA-256 precondition; on a conflict reload that file and retry once.
-- `UserDataCache` (in-memory, per user):
+- Cache in `BookmarkService` (in-memory, per user; the first plan called it `UserDataCache`):
   - At first access: read all files of the store folder, build tree + recaps, keep `sha256` per path.
   - All writes go to the store first, then to the cache. `SemaphoreSlim` per user.
   - Constraint: only ONE App Service instance (cache is local). Accept for v1.
@@ -273,6 +274,7 @@ The six open points, checked with real `claude -p` runs in the cloud build sessi
 4. Isolation: a test agent told to read files outside its working directory was refused every time: `../`, absolute paths, the denied data root (Read and Grep) and `/proc/self/environ`. No secret text was in the output.
 5. Agent look-up: the files in `<HOME>/.claude/agents/` are found when the app sets `HOME`, and the files in `<working folder>/.claude/agents/` are found also when the working folder is not in a git repository. Also found: the files in `.claude/agents/` of a PARENT of the working folder (with and without git). The app uses the workspace, or the user's folder below it, as working folder (see "Claude workspace").
 6. Errors: no login / bad token -> exit 1, result event `is_error: true`, `subtype: success`, `api_error_status: 401`, `api_error_type: authentication_error`, `result: "Not logged in · Please run /login"` or `"Failed to authenticate. API Error: 401 OAuth access token is invalid."`. Rate limit and refusal: not seen; classified by `api_error_status` 429 and the result text.
+7. CLAUDE.md (2026-12-21, Claude Code 2.1.352 and 2.1.353): a test agent (`--agent`, `tools: []`) that started in `data/u1` read a secret word from the `CLAUDE.md` of the workspace (a parent folder). With `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` it did not see it.
 Also checked: a real search (Italian query, English and Italian recaps, a recap with a prompt injection) gave the correct bookmarks with Italian reasons and did not obey the injection; 8 s, 9 turns.
 
 ### Migration to .NET 11 (2026-12-19)
