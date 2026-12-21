@@ -7,9 +7,13 @@ param location = 'italynorth'
 // App Service plan size: B2, B3, S2, S3, P0v3 or P1v3.
 param planSku = 'B2'
 
-// Names (unique in all of Azure). Leave them out to use names made from the resource group id: the same at each run.
-// If you set them, do not change them later: a new name makes a new Web App or a new registry.
+// Name of the Web App (unique in all of Azure: <name>.azurewebsites.net; letters, digits and '-', 2-60 characters).
+// REQUIRED: deploy.sh stops if this line is a comment. It uses the name to find the image that the app runs now.
+// Do not change it later: a new name makes a new Web App.
 // param webAppName = 'bookmarks-<your name>'
+
+// Name of the container registry (unique in all of Azure, letters and digits only). Optional: leave it out to use a
+// name made from the resource group id (the same at each run). Do not change it later: a new name makes a new registry.
 // param registryName = 'bookmarks<yourname>'
 
 // ---- Values that are not in git

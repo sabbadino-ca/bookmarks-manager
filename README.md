@@ -121,12 +121,12 @@ The values of the deploy are in files, not in script options:
 
 | File | In git | Contents |
 |---|---|---|
-| `infra/main.bicepparam` | yes | Region, plan size, optional names of the Web App and the registry |
+| `infra/main.bicepparam` | yes | Region, plan size, name of the Web App (required: the script stops without it), optional name of the registry |
 | `infra/users.local.json` | no | The users (template: `infra/users.example.json`) |
 | environment / prompt | no | The token: `CLAUDE_CODE_OAUTH_TOKEN`. If it is not set, the script asks for it (the text does not show). |
 
 1. Copy `infra/users.example.json` to `infra/users.local.json` and put the users in it (`add-user` prints the values).
-2. If necessary, change `infra/main.bicepparam`.
+2. In `infra/main.bicepparam`, set `param webAppName = '<name>'` (remove the `//`). Change the other values if necessary.
 3. Run, from the repository root:
    ```bash
    ./infra/deploy.sh --set-github-secrets

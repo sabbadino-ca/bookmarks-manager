@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Creates or updates the Azure resources of Bookmarks Manager. Run it by hand, from your computer.
 #
-# The values of the deploy are in infra/main.bicepparam (region, plan size, optional names) and in
+# The values of the deploy are in infra/main.bicepparam (region, plan size, Web App name, optional registry name) and in
 # infra/users.local.json (the users, not in git). This script has no options for them: change the files.
 #
 # Needs: bash (Git Bash on Windows, Linux, macOS or WSL) and the Azure CLI (az), logged in (az login) with Owner on
@@ -109,6 +109,9 @@ echo "Users: $user_count ($(printf '%s' "$user_ids" | tr '\n' ',' | sed 's/,/, /
 
 location=$(tr -d '\r' <"$parameters_file" | sed -n "s/^param location = '\([^']*\)'.*/\1/p" | head -n 1)
 [ -n "$location" ] || fail "main.bicepparam has no line \"param location = '<region>'\"."
+web_app_name=$(tr -d '\r' <"$parameters_file" | sed -n "s/^param webAppName = '\([^']*\)'.*/\1/p" | head -n 1)
+[ -n "$web_app_name" ] || fail "main.bicepparam has no line \"param webAppName = '<name>'\". Set the name of the Web App there (it is required)."
+[[ $web_app_name =~ ^[A-Za-z0-9-]{2,60}$ ]] || fail "webAppName '$web_app_name' in main.bicepparam is not valid: use letters, digits and '-', 2-60 characters."
 
 # ---- 2. Subscription and resource group
 subscription=$(az_out account show --query "join('', [name, ' (', id, ')'])" -o tsv)
@@ -116,10 +119,10 @@ echo "Subscription: $subscription"
 az group create --name "$resource_group" --location "$location" -o none
 echo "Resource group: $resource_group ($location)"
 
-# ---- 3. Keep the image that runs now (one Web App in the resource group)
-existing=$(az_out webapp list --resource-group "$resource_group" --query '[0].name' -o tsv)
+# ---- 3. Keep the image that the Web App of main.bicepparam runs now (no Web App with that name: first deploy)
+existing=$(az_out webapp list --resource-group "$resource_group" --query "[?name=='$web_app_name'].name | [0]" -o tsv)
 if [ -n "$existing" ]; then
-    fx=$(az_out webapp config show --resource-group "$resource_group" --name "$existing" --query linuxFxVersion -o tsv)
+    fx=$(az_out webapp config show --resource-group "$resource_group" --name "$web_app_name" --query linuxFxVersion -o tsv)
     case $fx in
         'DOCKER|'*) export BOOKMARKS_CONTAINER_IMAGE=${fx#"DOCKER|"} ;;
     esac
@@ -156,11 +159,14 @@ if $set_github_secrets; then
     gh_repo variable set ACR_LOGIN_SERVER --body "$login_server"
     acr_username=$(az_out acr credential show --name "$registry" --query username -o tsv)
     acr_password=$(az_out acr credential show --name "$registry" --query 'passwords[0].value' -o tsv)
+    # Get each value completely before gh starts: a failed or empty az result must not replace a secret that works.
+    publish_profile=$(az_out webapp deployment list-publishing-profiles --resource-group "$resource_group" --name "$app" --xml)
+    [ -n "$acr_username" ] && [ -n "$acr_password" ] || fail "az acr credential show gave no user name or password. The GitHub secrets did not change."
+    [ -n "$publish_profile" ] || fail "az webapp deployment list-publishing-profiles gave no publish profile. The GitHub secrets did not change."
     gh_repo secret set ACR_USERNAME --body "$acr_username"
     # Secrets through stdin: not on the command line.
     printf '%s' "$acr_password" | gh_repo secret set ACR_PASSWORD
-    az_out webapp deployment list-publishing-profiles --resource-group "$resource_group" --name "$app" --xml |
-        gh_repo secret set AZURE_WEBAPP_PUBLISH_PROFILE
+    printf '%s\n' "$publish_profile" | gh_repo secret set AZURE_WEBAPP_PUBLISH_PROFILE
     echo 'GitHub: variables AZURE_WEBAPP_NAME, ACR_LOGIN_SERVER and secrets ACR_USERNAME, ACR_PASSWORD, AZURE_WEBAPP_PUBLISH_PROFILE are set.'
 else
     echo
