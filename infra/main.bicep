@@ -38,7 +38,7 @@ var registryLoginServer = '${registryName}.azurecr.io'
 var acrPullRoleId = '7f951dda-4ed3-4680-a7ca-43fe172d538d' // Built-in role "AcrPull".
 
 var baseSettings = [
-  // Persistent /home: the store folders are in /home/data.
+  // Persistent /home: the Claude workspace is /home/bookmarks, the store folders are in /home/bookmarks/data.
   { name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', value: 'true' }
   { name: 'WEBSITES_PORT', value: '8080' }
   { name: 'WEBSITES_CONTAINER_START_TIME_LIMIT', value: '300' }

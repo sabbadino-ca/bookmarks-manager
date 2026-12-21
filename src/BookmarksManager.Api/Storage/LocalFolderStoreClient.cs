@@ -3,9 +3,9 @@ using System.Text;
 namespace BookmarksManager.Api.Storage;
 
 /// <summary>
-/// The store of the app: one sub-folder per user under <see cref="RootPath"/> (production: <c>/home/data</c>, the
+/// The store of the app: one sub-folder per user under <see cref="RootPath"/> (production: <c>/home/bookmarks/data</c>, the
 /// persistent App Service disk). Same paths as the v1 memory stores. Atomic writes (temp file + rename) and a SHA-256
-/// check before each update. The search agent reads a copy of the user's folder.
+/// check before each update. The search agent reads the user's folder in place (it is the working directory of the run).
 /// </summary>
 public sealed class LocalFolderStoreClient(string rootPath) : IMemoryStoreClient
 {

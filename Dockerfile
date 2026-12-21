@@ -1,6 +1,6 @@
 # Bookmarks Manager: ASP.NET Core API + React PWA + Claude Code CLI (headless, OAuth token).
 # Build: docker build -t bookmarks-manager .
-# Run:   docker run -p 8080:8080 -e CLAUDE_CODE_OAUTH_TOKEN=... -e Users__0__Id=... -v bm-data:/home/data bookmarks-manager
+# Run:   docker run -p 8080:8080 -e CLAUDE_CODE_OAUTH_TOKEN=... -e Users__0__Id=... -v bm-data:/home bookmarks-manager
 # The agents (and any skills or settings) come from the repository folder .claude/.
 
 # Pinned Claude Code version. Change it only after a test run (the agent files and the result format depend on it).

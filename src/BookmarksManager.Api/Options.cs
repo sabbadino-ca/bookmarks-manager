@@ -17,7 +17,7 @@ public sealed class StorageOptions
     /// <summary><c>Local</c> (one folder per user on disk, production and development) or <c>InMemory</c> (tests).</summary>
     public string Mode { get; set; } = "Local";
 
-    /// <summary>Root folder for <c>Local</c> mode. Production: <c>/home/data</c> (persistent App Service disk).</summary>
+    /// <summary>Root folder for <c>Local</c> mode. Production: <c>/home/bookmarks/data</c> (persistent App Service disk, inside the Claude workspace).</summary>
     public string LocalPath { get; set; } = "data";
 }
 
@@ -28,8 +28,9 @@ public sealed class ClaudeOptions
     public string CliPath { get; set; } = "claude";
 
     /// <summary>
-    /// The Claude workspace: the folder that contains <c>.claude/</c> (agents, and any skills or settings). Every
-    /// <c>claude -p</c> run starts in this folder, so the CLI finds the agents by the <c>name</c> in their frontmatter.
+    /// The Claude workspace: the folder that contains <c>.claude/</c> (agents, and any skills or settings). A recap
+    /// run starts in this folder; a search run starts in the user's store folder below it. The CLI finds the agents in the
+    /// <c>.claude/agents</c> of this folder (a parent folder for the search), by the <c>name</c> in their frontmatter.
     /// The data folder (<c>Storage:LocalPath</c>) must be inside it, next to <c>.claude/</c>, so that the search agent reads
     /// it without <c>--add-dir</c>. Relative to the content root. Development: <c>../..</c> (the repository root, with
     /// <c>.claude/</c> and <c>.data-dev/</c>). Container: <c>/home/bookmarks</c>.
@@ -72,6 +73,6 @@ public sealed class ClaudeOptions
     /// <summary>Write each step of a search (tool calls) to the log, for prompt tuning.</summary>
     public bool LogSearchSteps { get; set; }
 
-    /// <summary>Max number of Claude Code processes at the same time (each one is a Node process).</summary>
+    /// <summary>Max number of Claude Code processes at the same time (each one is a separate process of the native Claude Code binary).</summary>
     public int MaxConcurrentRuns { get; set; } = 3;
 }
