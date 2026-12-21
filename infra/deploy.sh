@@ -1,44 +1,42 @@
 #!/usr/bin/env bash
-# Creates or updates the Azure resources of Bookmarks Manager (infra/main.bicep). Run it by hand, from your computer.
+# Creates or updates the Azure resources of Bookmarks Manager. Run it by hand, from your computer.
+#
+# The values of the deploy are in infra/main.bicepparam (region, plan size, optional names) and in
+# infra/users.local.json (the users, not in git). This script has no options for them: change the files.
 #
 # Needs: bash (Git Bash on Windows, Linux, macOS or WSL) and the Azure CLI (az), logged in (az login) with Owner on
 # the resource group or the subscription (the template gives the Web App the AcrPull role on the registry).
 # Optional: GitHub CLI (gh), logged in, for --set-github-secrets.
 #
 # The script:
-#   1. reads the Claude Code OAuth token (CLAUDE_CODE_OAUTH_TOKEN, or it asks for it) and the users file;
-#   2. creates the resource group if necessary;
+#   1. reads the Claude Code OAuth token (CLAUDE_CODE_OAUTH_TOKEN, or it asks for it) and checks main.bicepparam on
+#      this computer (users file, types of the values) before it changes a resource;
+#   2. creates the resource group if necessary, in the region of main.bicepparam;
 #   3. keeps the container image that the Web App runs now (first deploy: a placeholder page);
-#   4. deploys main.bicep (registry, App Service plan, Web App, all app settings). Azure checks the fields of each
-#      user against the type in main.bicep before it changes a resource;
+#   4. deploys main.bicep with main.bicepparam. The token and the image go to main.bicepparam through environment
+#      variables of the az process: they are not on a command line and not in a file;
 #   5. sets the GitHub variables and secrets of the deploy workflow (--set-github-secrets), or tells you how.
 #
 # The template owns ALL the app settings: a setting added by hand in the portal is removed at the next run.
 #
 # Example:
-#   export CLAUDE_CODE_OAUTH_TOKEN='<token from claude setup-token>'
 #   ./infra/deploy.sh --set-github-secrets
 
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-resource_group=rg-bookmarks-manager
-location=italynorth
+parameters_file="$script_dir/main.bicepparam"
 users_file="$script_dir/users.local.json"
-web_app_name=
-registry_name=
+resource_group=rg-bookmarks-manager
 set_github_secrets=false
 
 usage() {
     cat <<'EOF'
-Usage: infra/deploy.sh [options]
-  --resource-group <name>  Resource group. Default: rg-bookmarks-manager.
-  --location <region>      Azure region. Default: italynorth.
-  --users-file <file>      JSON array of users (see infra/users.example.json). Default: infra/users.local.json.
-  --web-app-name <name>    Name of the Web App. Default: made from the resource group id (the same at each run).
-  --registry-name <name>   Name of the container registry. Default: made from the resource group id.
+Usage: infra/deploy.sh [--set-github-secrets] [--resource-group <name>]
   --set-github-secrets     Set the GitHub variables and secrets of the deploy workflow with gh.
+  --resource-group <name>  Resource group. Default: rg-bookmarks-manager. Use the same name at each run.
   -h, --help               Show this text.
+Values of the deploy: infra/main.bicepparam and infra/users.local.json.
 The token comes from the environment variable CLAUDE_CODE_OAUTH_TOKEN. If it is not set, the script asks for it.
 EOF
 }
@@ -50,15 +48,9 @@ fail() {
 
 while [ $# -gt 0 ]; do
     case $1 in
-        --resource-group | --location | --users-file | --web-app-name | --registry-name)
+        --resource-group)
             [ $# -ge 2 ] && [ -n "$2" ] || fail "$1 needs a value."
-            case $1 in
-                --resource-group) resource_group=$2 ;;
-                --location) location=$2 ;;
-                --users-file) users_file=$2 ;;
-                --web-app-name) web_app_name=$2 ;;
-                --registry-name) registry_name=$2 ;;
-            esac
+            resource_group=$2
             shift 2
             ;;
         --set-github-secrets) set_github_secrets=true; shift ;;
@@ -82,16 +74,12 @@ gh_repo() {
     (cd "$script_dir" && gh "$@")
 }
 
-json_escape() {
-    local s=$1
-    s=${s//\\/\\\\}
-    s=${s//\"/\\\"}
-    printf '%s' "$s"
-}
-
 command -v az >/dev/null 2>&1 || fail "The Azure CLI (az) is not installed, or it is not on the PATH (open a new terminal after the install)."
+bicepparam=$(native_path "$parameters_file")
 
-# ---- 1. Inputs
+# ---- 1. Inputs and check on this computer
+[ -f "$users_file" ] || fail "Users file not found: $users_file. Copy infra/users.example.json to that file and put your users in it (the add-user command prints the values)."
+
 token=${CLAUDE_CODE_OAUTH_TOKEN:-}
 if [ -z "$token" ]; then
     read -rsp 'CLAUDE_CODE_OAUTH_TOKEN (from "claude setup-token"): ' token || true
@@ -106,19 +94,21 @@ case $token in
     sk-ant-oat*) ;;
     *) echo "Warning: the token does not look like a Claude Code OAuth token (sk-ant-oat...). Do not use an Anthropic API key." >&2 ;;
 esac
+# main.bicepparam reads these two variables. Only the az processes of this script get them.
+export CLAUDE_CODE_OAUTH_TOKEN=$token
+unset BOOKMARKS_CONTAINER_IMAGE
 
-[ -f "$users_file" ] || fail "Users file not found: $users_file. Copy infra/users.example.json to that file and put your users in it (the add-user command prints the values)."
-users_json=$(tr -d '\r' <"$users_file")
-users_json=${users_json#$'\xEF\xBB\xBF'} # UTF-8 byte order mark (some Windows editors write it).
-trimmed=${users_json#"${users_json%%[![:space:]]*}"}
-case $trimmed in
-    '['*) ;;
-    *) fail "$users_file must contain a JSON array of users (see infra/users.example.json)." ;;
-esac
-# Only for the message. Azure checks the users against the type in main.bicep.
-user_ids=$(printf '%s\n' "$users_json" | { grep -o '"Id"[[:space:]]*:[[:space:]]*"[^"]*"' || true; } | sed 's/.*"\([^"]*\)"$/\1/')
+# Bicep checks the users (JSON array, fields, KeyHash length) and the other values. The output contains the token:
+# it is not kept.
+echo 'Checking main.bicepparam and the users file...'
+az bicep build-params --file "$bicepparam" --stdout >/dev/null ||
+    fail "main.bicepparam or $users_file is not correct (see the Bicep error above)."
+user_ids=$(tr -d '\r' <"$users_file" | { grep -o '"Id"[[:space:]]*:[[:space:]]*"[^"]*"' || true; } | sed 's/.*"\([^"]*\)"$/\1/')
 user_count=$(printf '%s' "$user_ids" | grep -c . || true)
 echo "Users: $user_count ($(printf '%s' "$user_ids" | tr '\n' ',' | sed 's/,/, /g'))"
+
+location=$(tr -d '\r' <"$parameters_file" | sed -n "s/^param location = '\([^']*\)'.*/\1/p" | head -n 1)
+[ -n "$location" ] || fail "main.bicepparam has no line \"param location = '<region>'\"."
 
 # ---- 2. Subscription and resource group
 subscription=$(az_out account show --query "join('', [name, ' (', id, ')'])" -o tsv)
@@ -126,48 +116,25 @@ echo "Subscription: $subscription"
 az group create --name "$resource_group" --location "$location" -o none
 echo "Resource group: $resource_group ($location)"
 
-# ---- 3. Keep the image that runs now
-image=mcr.microsoft.com/appsvc/staticsite:latest
-existing=$web_app_name
-if [ -z "$existing" ]; then
-    existing=$(az_out webapp list --resource-group "$resource_group" --query '[0].name' -o tsv)
-fi
+# ---- 3. Keep the image that runs now (one Web App in the resource group)
+existing=$(az_out webapp list --resource-group "$resource_group" --query '[0].name' -o tsv)
 if [ -n "$existing" ]; then
-    # No error if a Web App with the given name does not exist yet (first deploy).
-    fx=$(az_out webapp config show --resource-group "$resource_group" --name "$existing" --query linuxFxVersion -o tsv 2>/dev/null || true)
+    fx=$(az_out webapp config show --resource-group "$resource_group" --name "$existing" --query linuxFxVersion -o tsv)
     case $fx in
-        'DOCKER|'*) image=${fx#"DOCKER|"} ;;
+        'DOCKER|'*) export BOOKMARKS_CONTAINER_IMAGE=${fx#"DOCKER|"} ;;
     esac
 fi
-echo "Container image: $image"
+echo "Container image: ${BOOKMARKS_CONTAINER_IMAGE:-placeholder page (first deploy)}"
 
-# ---- 4. Deploy the template. Parameters in a temporary file (mode 600): the token is not on the command line.
-parameters_file=$(mktemp)
-trap 'rm -f "$parameters_file"' EXIT
-{
-    printf '{\n'
-    printf '  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",\n'
-    printf '  "contentVersion": "1.0.0.0",\n'
-    printf '  "parameters": {\n'
-    printf '    "location": { "value": "%s" },\n' "$(json_escape "$location")"
-    printf '    "containerImage": { "value": "%s" },\n' "$(json_escape "$image")"
-    printf '    "claudeOauthToken": { "value": "%s" },\n' "$(json_escape "$token")"
-    [ -z "$web_app_name" ] || printf '    "webAppName": { "value": "%s" },\n' "$(json_escape "$web_app_name")"
-    [ -z "$registry_name" ] || printf '    "registryName": { "value": "%s" },\n' "$(json_escape "$registry_name")"
-    printf '    "users": { "value": %s }\n' "$users_json"
-    printf '  }\n'
-    printf '}\n'
-} >"$parameters_file"
-
+# ---- 4. Deploy the template with main.bicepparam (it names main.bicep in its "using" line).
 echo 'Deploying main.bicep (a few minutes)...'
 outputs=$(az_out deployment group create \
     --resource-group "$resource_group" \
     --name bookmarks-manager \
-    --template-file "$(native_path "$script_dir/main.bicep")" \
-    --parameters "@$(native_path "$parameters_file")" \
+    --parameters "$bicepparam" \
     --query '[properties.outputs.webAppName.value, properties.outputs.registryName.value, properties.outputs.registryLoginServer.value, properties.outputs.webAppUrl.value]' \
     -o tsv)
-rm -f "$parameters_file"
+unset CLAUDE_CODE_OAUTH_TOKEN token
 
 {
     IFS= read -r app

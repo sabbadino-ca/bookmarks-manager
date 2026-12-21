@@ -1,5 +1,5 @@
 // Azure resources of Bookmarks Manager: container registry, App Service plan (Linux) and Web App for Containers.
-// Deploy it manually with infra/deploy.sh (az login on your computer). GitHub only pushes images and deploys them
+// Deploy it manually with infra/deploy.sh (az login on your computer). The values are in main.bicepparam. GitHub only pushes images and deploys them
 // with the publish profile (.github/workflows/deploy.yml).
 //
 // IMPORTANT: this file owns ALL the app settings of the Web App. A setting added by hand in the portal is removed

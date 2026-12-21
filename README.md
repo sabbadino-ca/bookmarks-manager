@@ -20,7 +20,7 @@ The design and the decisions are in [PLAN.md](PLAN.md).
 | `tests/BookmarksManager.Tests` | xUnit tests (store, tree rules, recap worker, search, CLI runner, HTTP API). |
 | `.claude/agents/` | The Claude Code agents of the app: `bookmark-recap.md`, `bookmark-search.md`. |
 | `Dockerfile` | Container image: .NET runtime + API + frontend + pinned Claude Code + agent files. |
-| `infra/` | Azure resources: `main.bicep` and `deploy.sh` (bash, run by hand). |
+| `infra/` | Azure resources: `main.bicep`, its values in `main.bicepparam`, and `deploy.sh` (bash, run by hand). |
 | `tools/make-icons.mjs` | Makes the PWA PNG icons. |
 
 ## Storage
@@ -117,18 +117,24 @@ GitHub has no Azure management rights: it only pushes the image to the registry 
 
 Requirements: bash (Git Bash on Windows, Linux, macOS or WSL), Azure CLI logged in (`az login`) with **Owner** on the subscription or the resource group (the template gives the Web App the AcrPull role), optional GitHub CLI (`gh auth login`) in this repository.
 
-1. Copy `infra/users.example.json` to `infra/users.local.json` (not in git) and put the users in it (`add-user` prints the values).
-2. Run, from the repository root:
+The values of the deploy are in files, not in script options:
+
+| File | In git | Contents |
+|---|---|---|
+| `infra/main.bicepparam` | yes | Region, plan size, optional names of the Web App and the registry |
+| `infra/users.local.json` | no | The users (template: `infra/users.example.json`) |
+| environment / prompt | no | The token: `CLAUDE_CODE_OAUTH_TOKEN`. If it is not set, the script asks for it (the text does not show). |
+
+1. Copy `infra/users.example.json` to `infra/users.local.json` and put the users in it (`add-user` prints the values).
+2. If necessary, change `infra/main.bicepparam`.
+3. Run, from the repository root:
    ```bash
    ./infra/deploy.sh --set-github-secrets
-   # options: --resource-group (default rg-bookmarks-manager), --location (default italynorth),
-   #          --users-file, --web-app-name, --registry-name, --help
+   # other options: --resource-group <name> (default rg-bookmarks-manager; use the same name at each run), --help
    ```
-   The script asks for the token (the text does not show). It uses `CLAUDE_CODE_OAUTH_TOKEN` if that variable is set.
-   The script creates the resource group, deploys the template, keeps the image that runs now, and sets in GitHub:
+   The script checks `main.bicepparam` and the users on your computer first (`Id` and `MemoryStoreId` not empty, `KeyHash` 64 characters). Then it creates the resource group, deploys the template, keeps the image that runs now, and sets in GitHub:
    variables `AZURE_WEBAPP_NAME`, `ACR_LOGIN_SERVER`; secrets `ACR_USERNAME`, `ACR_PASSWORD`, `AZURE_WEBAPP_PUBLISH_PROFILE`.
    Without `--set-github-secrets` it prints the commands to get the values.
-   Azure checks each user against the type in `main.bicep` (`Id`, `MemoryStoreId` not empty; `KeyHash` 64 characters) before it changes a resource.
 
 The template owns **all** the app settings (`CLAUDE_CODE_OAUTH_TOKEN`, `Users__N__*`, `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`, `WEBSITES_PORT=8080`): a setting added by hand in the portal is removed at the next run. To add a user or change the token: change `users.local.json` or the token, then run the script again.
 
